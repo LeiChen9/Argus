@@ -243,3 +243,9 @@ backup/
 #   workers-py workers-runtime-sdk chinese-calendar markdown-it-py
 # 不用 requirements.txt：远端运行时会把 site-packages 的 workers shim 盖回去。
 python_modules/
+
+# Argus: 离线岗位池采集产物（raw/normalized/manifest），只落盘不入库
+market/
+
+# macOS
+.DS_Store

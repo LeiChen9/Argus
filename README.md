@@ -10,6 +10,18 @@ Argus 是一个 AI-native Career Development Copilot。
 
 ---
 
+## 产品定位（2026-12-05）
+
+- **人群**：面向算法 / 数据分析 / 商业分析 / AI 开发岗位的泛求职人群。
+- **形态**：无人看管的 SaaS——注册、传简历、选方向即可用，不要求用户跑脚本或开浏览器。
+- **规模**：每月 20–30 人，并发上限 100。
+- **商业模式**：20 / 49 元一次性买断，用到上岸；20 元为诊断 + 有限对话，49 元为完整陪跑。
+- **定位**：验证付费意愿、积累真实案例的「小而美」产品，不以规模化为目标。
+
+完整产品方向见 [`product.md`](product.md)。
+
+---
+
 ## Core Idea
 
 每个人都拥有一个持续变化的 **Career Persona**，由 Experience、Skills、Knowledge、Projects、Domain Expertise、Communication、Career Preferences、Strengths、Weaknesses、Evidence、Goals 构成。

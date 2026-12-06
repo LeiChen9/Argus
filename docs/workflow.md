@@ -153,7 +153,7 @@ persona 是用户**自己上传的、他觉得做得好的项目集合**。它�
 
 - `data/boss_jobs.json` — 30 个岗位，覆盖快照，仅保留带 `jd` 的开放岗
 - `data/careers.json` — S1 产物：6 个 Career，各带定位、归属判据与成员岗位。
-  由 `scripts/build_careers.py` 生成，**人可编辑**，Career 页直接读它展示（见 `tech_doc.md`）
+  由 `scripts/careers/build_careers.py` 生成，**人可编辑**，Career 页直接读它展示（见 `tech_doc.md`）
 - `data/job_gaps.json` — legacy 数据；生成脚本已删除，只保留历史参考。
 
 ---

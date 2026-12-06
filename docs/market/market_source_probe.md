@@ -3,7 +3,7 @@
 Last updated: 2026-12-05
 
 > 历史探针记录（2026-12-05）。BOSS 搜索后续已验证可用；当前来源策略见
-> `market/PLAN.md` / `tech_doc.md`。
+> `market_plan.md` / `tech_doc.md`。
 
 ## 0. 目的与范围
 

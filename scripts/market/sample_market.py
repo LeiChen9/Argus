@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""按 market/PLAN.md 的规则做分层采样。
+"""按 docs/market/market_plan.md 的规则做分层采样。
 
 规则：
   - 方向配额按过滤后的市场占比给（带下限），不再每个方向平均 40
@@ -61,7 +61,7 @@ def city_tier(row: dict) -> str:
 
 
 def excluded(row: dict) -> bool:
-    text = f"{row.get('title') or ''} {row.get('company') or ''}"
+    text = f"{row.get('title') or ''} {row.get('company') or ''} {row.get('experience') or ''}"
     return any(pattern in text for pattern in EXCLUDE_PATTERNS)
 
 

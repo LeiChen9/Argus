@@ -245,7 +245,7 @@ backup/
 python_modules/
 
 # Argus: 离线岗位池采集产物（raw/normalized/manifest），只落盘不入库
-market/
+/market/
 
 # macOS
 .DS_Store

@@ -10,7 +10,7 @@
 留给后续 LLM 复核。不改 backend、不写 data。
 
 用法：
-  python3 scripts/classify_market.py
+  python3 scripts/market/classify_market.py
 """
 
 from __future__ import annotations

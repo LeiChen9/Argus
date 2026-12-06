@@ -7,7 +7,7 @@
 每个 Career 一次独立调用，多个 Career 并发。只写 capabilities 相关键，
 name / positioning / membership_criteria / jobs 原样保留。
 
-用法（项目根执行）：python3 scripts/extract_capabilities.py
+用法（项目根执行）：python3 scripts/careers/extract_capabilities.py
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
 
 from common import active_chain, call_llm, clean_llm_json  # noqa: E402

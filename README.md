@@ -18,7 +18,7 @@ Argus 是一个 AI-native Career Development Copilot。
 - **商业模式**：20 / 49 元一次性买断，用到上岸；20 元为诊断 + 有限对话，49 元为完整陪跑。
 - **定位**：验证付费意愿、积累真实案例的「小而美」产品，不以规模化为目标。
 
-完整产品方向见 [`product.md`](product.md)。
+完整产品方向见 [`docs/product.md`](docs/product.md)。
 
 ---
 

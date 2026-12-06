@@ -6,5 +6,5 @@
 - `probe_generic_cdp.py`：用 CDP 打开自建招聘站，旁听 XHR，找职位 JSON 接口。
 
 主管线脚本在 `scripts/` 根目录：`collect_boss.py`、`collect_market.py`、
-`fetch_boss_details.py`、`merge_details.py`、`classify_market.py`、
-`sample_market.py`、`enrich_market.py`，共用 `market_common.py`。
+`fetch_boss_details.py`、`classify_market.py`、
+`sample_market.py`、`enrich_market.py`，共用 `market_common.py`、`market_cdp.py`。

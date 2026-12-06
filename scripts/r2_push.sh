@@ -11,7 +11,7 @@
 # R2 上每个用户一个命名空间 users/<用户名>/，与本机 data/<用户名>/ 一一对应。
 # 默认 lbb，推别人的产物就 ARGUS_USER=alice bash scripts/r2_push.sh
 #
-# 典型用法：python3 scripts/build_careers.py && bash scripts/r2_push.sh
+# 典型用法：python3 scripts/careers/build_careers.py && bash scripts/r2_push.sh
 set -euo pipefail
 
 REMOTE="r2:argus-data"

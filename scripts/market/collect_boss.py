@@ -11,13 +11,12 @@
   market/manifest.json（追加 run）
 
 用法：
-  python3 scripts/collect_boss.py --keywords 数据分析,推荐算法 --cities 上海 --pages 2
+  python3 scripts/market/collect_boss.py --keywords 数据分析,推荐算法 --cities 上海 --pages 2
 """
 
 from __future__ import annotations
 
 import argparse
-import base64
 import json
 import sys
 import time
@@ -25,13 +24,14 @@ from pathlib import Path
 from urllib.parse import quote
 
 import market_common as mc
+import market_cdp as cdpmod
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 VENDOR = ROOT / "vendor" / "boss-zhipin-scraper" / "scripts"
 sys.path.insert(0, str(VENDOR))
 
 try:
-    from boss_cdp_raw import CDPSession, create_page_session, map_api_job
+    from boss_cdp_raw import CDPSession, map_api_job
 except ImportError as exc:
     print(f"缺少 vendor CDP 依赖：{exc}", file=sys.stderr)
     sys.exit(1)
@@ -54,35 +54,15 @@ slug = mc.slug
 def capture_pages(cdp: CDPSession, keyword: str, city: str, pages: int, sleep: float) -> list[dict]:
     code = CITY[city]
     url = f"https://www.zhipin.com/web/geek/job?query={quote(keyword)}&city={code}"
-    tid, sid = create_page_session(cdp, background=True)
-    cdp.events.clear()
-    cdp.send("Network.enable", {}, sid)
+    tid, sid = cdpmod.open_page(cdp, url, wait=5)
     found, seen = [], set()
     try:
-        cdp.send("Page.navigate", {"url": url}, sid, timeout=20)
-        time.sleep(5)
         for page in range(pages):
             cdp.drain_events(1.5)
             new = 0
-            for ev in cdp.events:
-                if ev.get("method") != "Network.responseReceived":
-                    continue
-                if ev.get("sessionId") not in (None, sid):
-                    continue
-                params = ev.get("params", {})
-                resp = params.get("response", {})
-                if "search/joblist" not in (resp.get("url") or ""):
-                    continue
-                rid = params.get("requestId")
-                if rid in seen:
-                    continue
-                seen.add(rid)
+            for _, body, _mt in cdpmod.responses(cdp, sid, "search/joblist", seen=seen):
                 try:
-                    res = cdp.send("Network.getResponseBody", {"requestId": rid}, sid, timeout=10)
-                    raw = res.get("result", {}).get("body") or ""
-                    if res.get("result", {}).get("base64Encoded"):
-                        raw = base64.b64decode(raw).decode("utf-8", "replace")
-                    data = json.loads(raw)
+                    data = json.loads(body)
                 except Exception:
                     continue
                 if data.get("code") == 0:
@@ -91,18 +71,10 @@ def capture_pages(cdp: CDPSession, keyword: str, city: str, pages: int, sleep: f
             if new == 0:
                 break
             if page + 1 < pages:
-                try:
-                    cdp.send("Runtime.evaluate",
-                             {"expression": "window.scrollTo(0, document.body.scrollHeight)",
-                              "returnByValue": True}, sid, timeout=8)
-                except Exception:
-                    pass
+                cdpmod.scroll(cdp, sid)
                 time.sleep(sleep)
     finally:
-        try:
-            cdp.send("Target.closeTarget", {"targetId": tid}, timeout=5)
-        except Exception:
-            pass
+        cdpmod.close(cdp, tid)
     return found
 
 

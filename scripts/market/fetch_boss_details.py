@@ -8,8 +8,8 @@
   market/details/boss.jsonl
 
 用法：
-  python3 scripts/fetch_boss_details.py --limit 30
-  python3 scripts/fetch_boss_details.py --skip-existing --limit 30
+  python3 scripts/market/fetch_boss_details.py --limit 30
+  python3 scripts/market/fetch_boss_details.py --skip-existing --limit 30
 """
 
 from __future__ import annotations
@@ -22,13 +22,14 @@ import time
 from pathlib import Path
 
 import market_common as mc
+import market_cdp as cdpmod
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 VENDOR = ROOT / "vendor" / "boss-zhipin-scraper" / "scripts"
 sys.path.insert(0, str(VENDOR))
 
 try:
-    from boss_cdp_raw import CDPSession, create_page_session
+    from boss_cdp_raw import CDPSession
 except ImportError as exc:
     print(f"缺少 vendor CDP 依赖：{exc}", file=sys.stderr)
     sys.exit(1)
@@ -71,43 +72,18 @@ def extract_jd(page_html: str) -> tuple[str, str]:
 
 def fetch_one(port: int, url: str) -> tuple[str, str, int]:
     cdp = CDPSession(port)
-    tid, sid = create_page_session(cdp, background=True)
-    cdp.events.clear()
-    cdp.send("Network.enable", {}, sid)
+    tid, sid = cdpmod.open_page(cdp, url, wait=6)
     try:
-        cdp.send("Page.navigate", {"url": url}, sid, timeout=20)
-        time.sleep(6)
         cdp.drain_events(2.0)
-        page_html = ""
-        for ev in cdp.events:
-            if ev.get("method") != "Network.responseReceived":
-                continue
-            if ev.get("sessionId") not in (None, sid):
-                continue
-            params = ev.get("params", {})
-            resp = params.get("response", {})
-            if "text/html" not in (resp.get("mimeType") or "").lower():
-                continue
-            if "job_detail" not in (resp.get("url") or ""):
-                continue
-            try:
-                res = cdp.send("Network.getResponseBody", {"requestId": params.get("requestId")},
-                               sid, timeout=10)
-                page_html = res.get("result", {}).get("body") or ""
-                break
-            except Exception:
-                continue
-        if not page_html:
+        hits = cdpmod.responses(cdp, sid, "job_detail", limit=1, mime="text/html")
+        if not hits:
             raise RuntimeError("no html body")
-        desc, req = extract_jd(page_html)
+        desc, req = extract_jd(hits[0][1])
         if not desc:
             raise RuntimeError("no jd text")
-        return desc, req, len(page_html)
+        return desc, req, len(hits[0][1])
     finally:
-        try:
-            cdp.send("Target.closeTarget", {"targetId": tid}, timeout=5)
-        except Exception:
-            pass
+        cdpmod.close(cdp, tid)
         cdp.close()
 
 

@@ -23,7 +23,7 @@ Argus 是面向算法 / 数据分析 / 商业分析 / AI 开发岗位的 AI 求�
   - BOSS 详情 JD 抓取（277 条）
   - 规则分类 → 分层采样 → 公司归并/类型/规模
 - 最终样本：**254 条，212 家 canonical 公司**，13 细分 / 4 family。
-- 文档：`market_sampling.md`、`market_sampling_plan.md`、`tech_doc.md` 已更新；`market/PLAN.md` / `market/README.md` 为本地运维文档。
+- 文档：`market_sampling.md`、`market_sampling_plan.md`、`tech_doc.md` 已更新；`market_plan.md` / `market_pipeline.md` 归入 `docs/market/`。
 
 ## 3. 岗位池现状（最重要）
 
@@ -54,34 +54,32 @@ Argus 是面向算法 / 数据分析 / 商业分析 / AI 开发岗位的 AI 求�
 | `collect_boss.py` | BOSS 搜索（CDP，被动旁听） |
 | `collect_market.py` | 美团/字节/NIQ/Amazon（HTTP） |
 | `fetch_boss_details.py` | BOSS 详情 JD（CDP） |
-| `merge_details.py` | 详情合并回样本 |
 | `classify_market.py` | 13 细分 / 4 family 规则分类 |
 | `sample_market.py` | 方向配额 + 城市分层 + 公司上限 + 非目标过滤 |
 | `enrich_market.py` | 公司归并 / 类型 / 规模 |
 
 一次性探针在 `scripts/probes/`，不属于主管线。
 
-完整命令见 `market/README.md`。顺序：
+完整命令见 `docs/market/market_pipeline.md`。顺序：
 
 ```bash
 # 采集
-python3 scripts/collect_boss.py --keywords "..." --cities "上海,北京" --pages 1 --sleep 5
-python3 scripts/collect_market.py --sources meituan,bytedance,smartrecruiters,amazon
+python3 scripts/market/collect_boss.py --keywords "..." --cities "上海,北京" --pages 1 --sleep 5
+python3 scripts/market/collect_market.py --sources meituan,bytedance,smartrecruiters,amazon
 
 # 分类 + 首轮采样
-python3 scripts/classify_market.py
-python3 scripts/sample_market.py
+python3 scripts/market/classify_market.py
+python3 scripts/market/sample_market.py
 
 # 详情 JD
-python3 scripts/fetch_boss_details.py --skip-existing --limit 80
+python3 scripts/market/fetch_boss_details.py --skip-existing --limit 80
 
-# 合并 JD → 重分类 → 最终采样
-python3 scripts/merge_details.py
-python3 scripts/classify_market.py --normalized market/classified_input --out market/classified_sample
-python3 scripts/sample_market.py --input market/classified_sample/all.jsonl --out market/sampled_final
+# 合并 JD → 重分类 → 最终采样（详情/补采在 clean_jd 统一合并）
+python3 scripts/market/classify_market.py --normalized market/classified_input --out market/classified_sample
+python3 scripts/market/sample_market.py --input market/classified_sample/all.jsonl --out market/sampled_final
 
 # 公司类型/归并
-python3 scripts/enrich_market.py
+python3 scripts/market/enrich_market.py
 ```
 
 ## 6. 运行前置（容易踩坑）
@@ -108,7 +106,7 @@ python3 scripts/enrich_market.py
 - `product.md`
 - `README.md` / `tech_doc.md` / `workflow.md` / `dev_log.md` / `data/README.md`
 - `market_sampling.md` / `market_sampling_plan.md` / `market_source_probe.md`
-- `market/PLAN.md` / `market/README.md`（在 gitignore 的 `market/` 下，本地运维文档）
+- `market/market_plan.md` / `market/market_pipeline.md`（已移入 docs/market/）
 
 ## 8. 未完成 / 已知问题
 
@@ -139,7 +137,7 @@ python3 scripts/enrich_market.py
 
 ```bash
 python3 -m py_compile scripts/*.py scripts/probes/*.py
-python3 scripts/enrich_market.py      # 读 sampled_final/all.jsonl，写 all_enriched + summary
+python3 scripts/market/enrich_market.py      # 读 sampled_final/all.jsonl，写 all_enriched + summary
 ```
 
 当前仓库有未提交的文档/脚本改动；`market/` 被 gitignore，脚本和根目录文档是新增/修改状态。新 session 先 `git status` 和 `git diff --stat` 看清楚再提交。

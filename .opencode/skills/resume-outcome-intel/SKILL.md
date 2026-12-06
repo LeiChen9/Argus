@@ -101,7 +101,7 @@ md 落仓库根目录 → 转 PDF（见 §6）→ 手机端可用邮件自发自
 
 ## 交付与文件产出
 
-1. **md**：仓库根目录，三份报告为 `resume-playbook-traditional-analysis.md`、`supply-shift-analysis-jobs.md`、`resume-playbook-ai-analysis-ops.md`。
+1. **md**：`docs/reports/` 下，三份报告为 `resume-playbook-traditional-analysis.md`、`supply-shift-analysis-jobs.md`、`resume-playbook-ai-analysis-ops.md`。
 2. **PDF**：本机无 pandoc、pip 装不上 markdown（网络受限）。用 `scripts/md2pdf.py`（零依赖 md→HTML + Chrome headless 打印）：
    `python3 .opencode/skills/resume-outcome-intel/scripts/md2pdf.py in.md out.pdf`
 3. **手机端交付**：飞书会话只能发卡片/文本，**不能上传附件**。可行路径：① 邮件自发自收（163/QQ 用 SMTP 授权码而非登录密码，发送后立刻作废授权码）② 直接把 md 正文贴进会话供复制 ③ 回到电脑后从仓库取文件。

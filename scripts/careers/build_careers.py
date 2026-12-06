@@ -13,10 +13,10 @@
 
 输出 data/careers.json 是**人可编辑的产物**：Career 边界一重跑就漂，所以
 「切边界」与「补能力」分成两步——本脚本只切边界，capabilities 字段整个
-不出现，由 scripts/extract_capabilities.py 逐个 Career 另跑一次补齐。那次调用
+不出现，由 scripts/careers/extract_capabilities.py 逐个 Career 另跑一次补齐。那次调用
 读的是**磁盘上当前的边界**，因此边界可以先按人读的判断手改，再抽能力。
 
-用法（项目根执行）：python3 scripts/build_careers.py
+用法（项目根执行）：python3 scripts/careers/build_careers.py
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
 
 import os

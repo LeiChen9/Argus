@@ -103,15 +103,19 @@ backend/
 wrangler.jsonc                 argus-web：python_workers flag、assets、R2 binding
 python_modules/                vendor 的 workers-py SDK 与应用依赖（gitignore）
 scripts/
-  build_careers.py             岗位 → ≤3 个 Career（可丢弃）
-  extract_capabilities.py      逐 Career 抽能力
+  market/                      离线岗位池管线（采集/分类/采样/归并 + market_common）
+  careers/
+    build_careers.py           岗位 → ≤3 个 Career（可丢弃）
+    extract_capabilities.py    逐 Career 抽能力
+  probes/                      一次性来源探测
   crawl_jobs.py                桌面采集：推荐流 → 详情 JD → boss_jobs.json
   crawl_jobs.sh                采集 + r2_push 一条命令
   setup_boss.sh                一次性启动独立 Chrome 登录 BOSS
   r2_pull.sh                   Web 写的拉回本地
   r2_push.sh                   离线产物推上 R2
-tech_doc.md         本文件
-dev_log.md          开发日志
+docs/                         设计/流程/报告文档（索引见 docs/README.md）
+  tech_doc.md                 本文件
+  dev_log.md                  开发日志
 ```
 
 ## Frontend
@@ -197,8 +201,8 @@ bash scripts/r2_pull.sh
 bash scripts/r2_push.sh
 
 # 管线
-python3 scripts/build_careers.py           # 岗位 → ≤3 个 Career，允许丢弃
-python3 scripts/extract_capabilities.py    # 逐 Career 抽能力
+python3 scripts/careers/build_careers.py           # 岗位 → ≤3 个 Career，允许丢弃
+python3 scripts/careers/extract_capabilities.py    # 逐 Career 抽能力
 ```
 
 Career 上限 3 个（`build_careers.py::MAX_CAREERS`）：招聘平台只让留 3 份简历，
@@ -289,7 +293,7 @@ Career 上限 3 个（`build_careers.py::MAX_CAREERS`）：招聘平台只让留
 每条带 `jd_evidence` 原文——Career 定义是人可编辑的地基，得能对着 JD 核对。
 
 **当前 `capabilities` 是空的**：S1 已拆成「切边界」与「抽能力」两步，后者
-（`scripts/extract_capabilities.py`）尚未实现，见 `workflow.md` §2。前端用
+（`scripts/careers/extract_capabilities.py`）尚未实现，见 `workflow.md` §2。前端用
 `f.capabilities ?? []` 兜住，折叠区会显示「能力要求 0 条」，页面不会崩。
 
 ### 三个决定

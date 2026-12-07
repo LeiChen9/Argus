@@ -2,7 +2,7 @@
 
 数据已由 entrypoint_worker._refresh 灌进 utils 的 store（每数据请求前 R2
 全量拉取），这里只管取出来拼 Response——读哪份、怎么拼全是领域模块的事
-（jobs.job_cards / resume.list_resumes / persona.get_persona），本文件不含
+（jobs.market_cards / resume.list_resumes / persona.get_persona），本文件不含
 业务判断。写路径（persona 上传、简历编辑、chat 会话）不在这里，见后续切片。
 """
 
@@ -19,7 +19,7 @@ def _json(payload, status: int = 200):
 
 
 def jobs_list():
-    return _json(jobs.job_cards())
+    return _json(jobs.market_cards())
 
 
 def careers_list():

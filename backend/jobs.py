@@ -9,10 +9,11 @@ entrypoint_worker.py），本模块只留领域函数。
 
 import os
 import time
+import json
 from pathlib import Path
 
 from persona import TARGET_KEYS, get_persona
-from utils import load_file, save_file
+from utils import load_file, save_file, store_get
 
 # 离线管线服务于单个账号：产物落 data/<用户>/，与 R2 上的命名空间一致。
 # 默认 lbb；给别的账号跑离线脚本就 ARGUS_USER=xxx python3 …（Worker 侧由 cookie 决定）。
@@ -20,6 +21,11 @@ USER = os.environ.get("ARGUS_USER", "lbb")
 
 STORE = Path(__file__).resolve().parents[1] / "data" / USER / "boss_jobs.json"
 CAREERS = Path(__file__).resolve().parents[1] / "data" / USER / "careers.json"
+
+# 共享池：Worker 从 R2 _shared/market_jobs.jsonl 读（入口灌进 store）；离线回落到
+# 本地产物，方便本地起 Worker 前先看到真实数据。
+MARKET_KEY = "_shared/market_jobs.jsonl"
+MARKET_LOCAL = Path(__file__).resolve().parents[1] / "market" / "sampled_final" / "all_social.jsonl"
 
 
 def _now() -> str:
@@ -69,10 +75,52 @@ def save_snapshot(cards: list[dict], keyword: str) -> None:
     save_file(STORE, store)
 
 
-def job_cards() -> dict:
-    """Jobs 页数据：updated_at + 全部岗位卡片。"""
-    store = _load()
-    return {"updated_at": store["updated_at"], "jobs": list(store["jobs"].values())}
+def _market_rows() -> list[dict]:
+    text = store_get(MARKET_KEY)
+    if text is None and MARKET_LOCAL.exists():
+        text = MARKET_LOCAL.read_text(encoding="utf-8")
+    if not text:
+        return []
+    return [json.loads(line) for line in text.splitlines() if line.strip()]
+
+
+def _market_card(row: dict) -> dict:
+    """共享池记录 → 前端卡片/详情页认的字段（源是 raw/normalized 命名）。"""
+    sid = row.get("source_id") or row.get("url") or row.get("title", "")
+    return {
+        "id": f"{row.get('source', '')}:{sid}",
+        "title": row.get("title", ""),
+        "company": row.get("company", ""),
+        "salary": row.get("salary", ""),
+        "location": row.get("location") or row.get("city", ""),
+        "tags": row.get("job_labels") or row.get("category", ""),
+        "link": row.get("url", ""),
+        "source": row.get("source", ""),
+        "collected_at": (row.get("collected_at") or "")[:10],
+        "jd": "\n\n".join(x for x in (row.get("description"), row.get("requirement")) if x),
+        "company_scale": row.get("company_scale", ""),
+        "company_stage": row.get("company_stage", ""),
+        "company_industry": row.get("company_industry", ""),
+        "job_labels": row.get("job_labels", ""),
+        "skills": row.get("skills", ""),
+        "welfare": row.get("welfare", ""),
+        "boss_title": row.get("boss_title", ""),
+        "boss_active_status": row.get("boss_active_status", ""),
+    }
+
+
+def market_cards() -> dict:
+    """共享池按 Persona 求职意向过滤：主方向命中 + 城市（若填了）。"""
+    persona = get_persona()
+    targets = set(persona.get("target") or [])
+    base = persona.get("target_base") or ""
+    rows = _market_rows()
+    picked = [
+        _market_card(row) for row in rows
+        if row.get("primary_direction") in targets and (not base or row.get("city") == base)
+    ]
+    updated = max((r.get("collected_at", "") for r in rows), default="")[:10]
+    return {"updated_at": updated, "total": len(rows), "jobs": picked}
 
 
 def career_documents() -> dict:

@@ -33,15 +33,17 @@ whenUnauthorized(() => {
 
 // 未登录时也先让游客看首页，点受保护入口时再去 Me 页登录。
 let loggedIn = false;
+let authReady = false; // false = 还在认身份，别把「未知」当成「未登录」去拦导航
 onAuthChange((on) => {
   loggedIn = on;
+  authReady = true;
   if (on) initChat();
   else if (route() !== "home") go("me");
 });
 
 // 导航：底部固定 tabbar，入口在页面最下方。
 const enter = (view) => {
-  if (!loggedIn && view !== "home" && view !== "me") {
+  if (authReady && !loggedIn && view !== "home" && view !== "me") {
     if (view === "chat") sessionStorage.setItem("argus_after_login", "chat");
     go("me");
     return;
@@ -69,6 +71,7 @@ document.getElementById("toplogo").addEventListener("click", () => go("home"));
 // 进站先认一下身份：按地址栏路径落到对应页面（拿来就能直达 /chat、/jobs…），
 // 没登录的受保护页面会被 enter 的闸门送去 Me 页。
 const boot = loadMe().then(() => {
+  authReady = true;
   enter(route() || "home");
 });
 

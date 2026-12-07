@@ -9,7 +9,7 @@ Last updated: 2026-12-05
 
 ## 产品方向带来的技术决策（2026-12-05）
 
-以下为**已定方向**，不是现状——代码目前仍是「每用户采集」，迁移另开切片。
+以下为**已定方向**。2026-12-07 起 Jobs 已切到共享池（R2 `_shared/market_jobs.jsonl`）+ 意向过滤；Career 仍用各账号的 `boss_jobs.json`，per-user 采集尚未移除。
 
 - **岗位供给集中化**：共享岗位池 + 用户按意向过滤，替代每用户 BOSS 采集。
   同职能用户的市场高度重合，集中采集一次、多人复用。
@@ -93,7 +93,7 @@ backend/
   sessions.py                  会话存取：R2 users/<user>/chat_sessions/{sid}.json（无 TTL）
   chat.py                      Agent 循环、工具注册表、system prompt 拼装
   tools.py                     Agent 工具实现：只读工具、analyze_jd、auto_compact
-  jobs.py                      岗位领域：normalize、save_snapshot、job_cards、career_documents
+  jobs.py                      岗位领域：normalize/save_snapshot（legacy 采集）、market_cards（共享池过滤）、career_documents
   crawler.py                   BOSS CDP 采集（只归离线）
   persona.py                   简历解析与 Persona（async 写，R2/本地双模式）
   resume.py                    简历领域：底稿、apply_edits、critique（async 写）
@@ -113,6 +113,7 @@ scripts/
   setup_boss.sh                一次性启动独立 Chrome 登录 BOSS
   r2_pull.sh                   Web 写的拉回本地
   r2_push.sh                   离线产物推上 R2
+  r2_push_market.sh            共享岗位池推上 R2（_shared/market_jobs.jsonl）
 docs/                         设计/流程/报告文档（索引见 docs/README.md）
   tech_doc.md                 本文件
   dev_log.md                  开发日志
@@ -129,7 +130,7 @@ docs/                         设计/流程/报告文档（索引见 docs/README
 | Tab | 职责 | 状态 |
 |---|---|---|
 | **Chat** | 更新 Persona 的地方 | 已做：WhatsApp 式气泡 + composer + 上传按钮 |
-| **Jobs** | 爬虫找到的求职意向下的活跃岗位聚类 | 已做：拉 `/api/jobs` 渲染卡片网格，点开进站内详情页 |
+| **Jobs** | 共享岗位池按求职意向（方向 + 城市）过滤 | 已做：`_shared/market_jobs.jsonl` → `/api/jobs` 精确匹配 `primary_direction`；空意向给方向选择器（`PATCH /api/persona/targets`）；页头标「命中 N · 池 M（快照，非市场总量）」 |
 | **Career** | 把活跃岗位收敛成 Career（`workflow.md` S1） | 已做：拉 `/api/careers` 渲染卡片，Career 内岗位横滑轨道 |
 | **Me** | 个人资料与设置 | placeholder |
 

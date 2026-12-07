@@ -56,6 +56,7 @@ AI 工程：AI 应用/大模型工程、AI Infra/推理工程
 - **外企**：DS 11 条（阿斯利康×2、瓦克、固特异、德勤、BCG、雀巢、凯捷 0-3、星展、泰格、上海前言 + Audible/NIQ）+ 药企/快消分析 6 条（默沙东、晖致×2、可口可乐、百事、百胜）。
 - 供给指数 `supply.json`：**粗档**。BOSS `totalCount` 封顶 300、猎聘封顶 800，绝对量不可得；按「BOSS 各城市最低 totalCount（≥300 封顶=高 / 100–299=中 / <100=低）」+ 去重池相对量。结论：11 个方向在一二线均封顶=高供给；NLP、MLE 在部分城市掉出封顶=低。
 - 输出：`all_social.jsonl`（主池）、`all_campus.jsonl`（校招）、`all_clean.jsonl`（全量）、`review.jsonl`（复核）、`topup.jsonl`（补采清单）、`supply.json`（供给指数）。
+- **2026-12-07**：`clean_jd.py` 按 `location` 回填 `city`（空 51→2；上海 111 / 北京 27）；`all_social.jsonl` 经 `scripts/r2_push_market.sh` 推 R2 `_shared/market_jobs.jsonl`，Jobs 页按 persona 方向 + 城市精确过滤消费。
 
 ## 来源策略
 
@@ -81,3 +82,12 @@ AI 工程：AI 应用/大模型工程、AI Infra/推理工程
 4. 资历分档 —— 已加（`exp_band` + `exp_band_source`）。
 5. 猎聘渠道 —— 已接（`collect_liepin.py`），外企 DS 补 11 条。
 6. 待办：`enrich_market.py` 补 size；按公司名扩采药企/快消 DS。
+
+## TODO（暂缓，未实现）
+
+- **定时再平衡（半月/月）**：新增 `refresh_market.py` 编排「回查关岗 → 剔除已关闭 → 按同关键词×城市网格补新 → classify → 与仍开放旧池合并 → 按 方向×资历×城市 配额重采样 → enrich → clean/分池」。关岗检测走逐条回查 URL（成本 ~254 次请求/轮）。
+- **调度**：macOS `launchd`（本地，因需登录态 Chrome + vendor）。BOSS 先不自动；登录失效则跳过并告警，不产出半截数据。
+- **BOSS 提醒（飞书）**：每周三晚经飞书机器人提醒人工配合更新 BOSS。需 `launchd` + 飞书机器人（`open_id` + app 凭证放本机，不进仓库）。当前：暂缓，先记 TODO。
+- **消费端待定**：刷新后的快照是否需要 `r2_push` 同步给产品/后端。
+- **需求驱动补采（代替 per-user 现场爬）**：用户意向已写 `persona.json` 的 `target/target_base`；离线扫 `users/*/persona.json` 聚合「方向×城市」需求，只补有需求的格子（目标每活跃格 ≥8–10 条），不追求全量。**明确不做**：用户提交即触发爬虫——要登录态 Chrome、重复采、违反无人看管。
+- **Jobs 定位说明**：Jobs 是「意向方向的市场样本 / 代表岗位」，不是实时全量招聘板；页面需写「命中 N · 池 M（采样快照）」，避免用户误以为市场只有这几条。

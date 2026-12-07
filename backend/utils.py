@@ -74,6 +74,13 @@ def put_store(key: str, text: str) -> None:
         store[key] = text
 
 
+def store_get(key: str) -> str | None:
+    """按 R2 key 直取 store 文本。共享池不在用户命名空间，领域一般走 load_file，
+    这里给「全局文件」留一个出口。"""
+    store = _STORE.get()
+    return store.get(key) if store is not None else None
+
+
 def store_active() -> bool:
     """是否 Worker 模式（store 被灌过）。领域模块据此切换双模式行为，
     典型是 persona 的单例：Worker 的 isolate 跨请求复用，单例会吐旧数据。"""

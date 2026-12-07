@@ -9,6 +9,7 @@
 | --- | --- | --- |
 | `_auth/users.json` | **Web 注册**（Worker 写 R2；人可手工维护，但本地旧副本不要推） | 不同步 |
 | `_auth/sessions/<token>.json` | **Web 登录**（随机 token，登出删除） | 不同步 |
+| `_shared/market_jobs.jsonl` | 离线（market 管线采样产物，**全员共享**，`scripts/r2_push_market.sh` 推 R2） | 不拉回本地 |
 | `users/<用户>/boss_jobs.json` | 离线（crawler 快照，**每个账号独立采集**，`backend/jobs.py::save_snapshot`，覆盖式） | 跑完 crawler 执行 `scripts/r2_push.sh` |
 | `users/<用户>/careers.json` | 离线（`scripts/careers/build_careers.py`、`scripts/careers/extract_capabilities.py`，**每个账号独立生成**） | 同上 |
 | `users/<用户>/job_gaps.json` | legacy 数据，生成脚本已删除 | 不推 |

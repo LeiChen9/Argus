@@ -16,6 +16,7 @@ import api_read
 import api_write
 import asyncio
 import common
+import jobs
 import json
 import time
 from datetime import date
@@ -191,6 +192,7 @@ class Default(WorkerEntrypoint):
                 except api_write.Bad as e:
                     return _no_store(Response.json({"detail": e.detail}, status=e.status))
             if path == "/api/jobs":
+                await self._refresh_market()
                 return _no_store(api_read.jobs_list())
             if path == "/api/careers":
                 return _no_store(api_read.careers_list())
@@ -221,6 +223,12 @@ class Default(WorkerEntrypoint):
         bodies = await asyncio.gather(*[self.env.DATA.get(k) for k in keys])
         texts = await asyncio.gather(*[_text(b) for b in bodies])
         bind_store({k: t for k, t in zip(keys, texts) if t is not None})
+
+    async def _refresh_market(self) -> None:
+        """共享岗位池：不在用户命名空间，只有 /api/jobs 需要，按需拉一次。"""
+        obj = await self.env.DATA.get(jobs.MARKET_KEY)
+        if obj is not None:
+            utils.put_store(jobs.MARKET_KEY, await obj.text())
 
     async def _ping(self, request) -> Response:
         """读真实数据文件并分步计时。R2 往返是 I/O 不计 CPU，其余步骤墙钟≈CPU。"""

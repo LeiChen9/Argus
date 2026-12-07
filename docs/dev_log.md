@@ -4,6 +4,39 @@
 
 ---
 
+## 2026-12-07 — Jobs 接入共享岗位池与意向过滤
+
+把 `market/sampled_final/all_social.jsonl` 变成全员共享的岗位池，Jobs 页从「每用户 BOSS 采集 + 登录引导」改为「共享池按意向过滤」。
+
+**变更**
+
+- 新增 `scripts/r2_push_market.sh`：池推到 R2 `_shared/market_jobs.jsonl`。
+- `backend/jobs.py`：`market_cards()` 读池、映射字段、按 `primary_direction` + `city` 精确过滤；`/api/jobs` 返回 `total`。
+- `backend/entrypoint_worker.py`：`/api/jobs` 按需拉共享池（`_refresh_market`）；`MARKET_KEY` 收敛到 `jobs.py`。
+- `backend/utils.py`：加 `store_get()`。
+- 前端 `jobs.js`：空态换成意向选择器（13 方向 × 4 family 多选 + 城市），走 `PATCH /api/persona/targets`；页头标「命中 N · 池 M（快照，非市场总量）」。
+- `job.js`：来源标签与 CTA 按实际来源显示。
+- `app.js`：修冷启动竞态——`authReady` 三态，未认出身份时不把用户误送 Me。
+- `clean_jd.py`：`city` 空时按 `location` 前缀回填（空 51→2；上海 111 / 北京 27）。
+
+**决定**
+
+- 过滤用 `primary_direction`（主方向）精确匹配，不用多标签 `directions`——后者会把弱相关的数分商分岗串进算法/DS。
+- 不做「用户提交即现场爬」：违反无人看管、重复采、ToS 风险。改为需求驱动离线补采（TODO 已记 `market_plan.md`）。
+- Jobs 定位为「意向方向的市场样本 / 代表岗位」，不是实时全量招聘板。
+
+**验证 / 部署**
+
+- `py_compile`、`node --check`、离线/Worker 模拟 `market_cards` 通过。
+- 线上版本 `0ce3379c`（Jobs 说明）、`bc3d385a`（冷启动路由修复）；共享池 `_shared/market_jobs.jsonl` 已推。
+
+**未完成**
+
+- BOSS 采集需登录态 Chrome；本轮因登录过期未采，直连 API 仅 staging（美团 运筹 +13）。
+- Career 仍读各账号 `boss_jobs.json`，与 Jobs 共享池暂不一致。
+
+---
+
 ## 2026-12-05 — 产品方向与定位定稿
 
 把产品方向固化为 `product.md`，并同步 `README.md` / `tech_doc.md` / `workflow.md` /

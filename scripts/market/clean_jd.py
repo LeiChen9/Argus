@@ -3,6 +3,7 @@
 import json
 import re
 from pathlib import Path
+from sample_market import CITY_TIER
 BASE = Path(__file__).resolve().parents[2] / "market" / "sampled_final"
 MARKERS = ("BOSS 安全提示", "BOSS直聘严禁", "竞争力分析", "看过该职位的人还看了", "精选职位",
            "登录BOSS直聘", "京ICP备", "页面更新时间", "企业服务热线", "发送验证码", "扫描成功",
@@ -30,6 +31,15 @@ def exp_band(r):
     if re.search(r"初级|junior|助理|实习|entry|工程师\s*i{1,2}\b", t): return "0-3", "text"
     if re.search(r"工程师\s*iii\b|engineer\s*iii\b|\bsr\.?\b", t): return "5-10", "text"
     return "3-5", "default"
+def fill_city(r):
+    """city 空的补回来：国内按 location 前缀，带字母的算海外。"""
+    if r.get("city"):
+        return False
+    loc = r.get("location") or ""
+    r["city"] = next((c for c in CITY_TIER if loc.startswith(c)), None) or (
+        "海外" if re.search(r"[A-Za-z]", loc) else None)
+    return bool(r["city"])
+
 extra = {}
 for dp in (BASE.parent / "details").glob("*.jsonl"):
     extra.update({r["source_id"]: r for r in map(json.loads, open(dp))})
@@ -38,15 +48,17 @@ tp = BASE / "topup.jsonl"
 if tp.exists():
     src += [json.loads(l) for l in open(tp) if l.strip()]
 rows = []
+filled = 0
 for r in src:
     x = extra.get(r["source_id"], {})
     r["description"] = clean(r.get("description")) or clean(x.get("description"))
     r["requirement"] = clean(r.get("requirement")) or clean(x.get("requirement"))
     r["exp_band"], r["exp_band_source"] = exp_band(r)
     r["pool"] = "campus" if r["exp_band"] == "校招" else "social"
+    filled += fill_city(r)
     rows.append(r)
 for pool, subset in [("clean", rows)] + [(p, [r for r in rows if r["pool"] == p]) for p in ("social", "campus")]:
     with open(BASE / f"all_{pool}.jsonl", "w") as f:
         for r in subset:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
-print(f"wrote all_clean={len(rows)} social={sum(1 for r in rows if r['pool']=='social')} campus={sum(1 for r in rows if r['pool']=='campus')}")
+print(f"wrote all_clean={len(rows)} social={sum(1 for r in rows if r['pool']=='social')} campus={sum(1 for r in rows if r['pool']=='campus')} city_filled={filled}")

@@ -1,10 +1,19 @@
-/* Jobs 页：渲染 data/jobs.json 里的持久化岗位。 */
+/* Jobs 页：共享岗位池按求职意向过滤后的卡片；没意向时先给意向选择器。 */
 
 import { jobCard } from "./cards.js";
-import { api, errNote, readJson } from "./api.js";
+import { api, apiJson, errNote, readJson } from "./api.js";
 
 const meta = document.getElementById("jobs-meta");
 const grid = document.getElementById("jobs-grid");
+
+// 与 market 池的分类法对齐：方向名必须逐字相同，过滤才命中。
+const DIRECTIONS = {
+  "算法工程": ["推荐/搜索/广告", "CV/多模态", "语音/音频", "NLP/LLM", "运筹/决策", "自驾/机器人"],
+  "数据科学": ["数据科学/实验建模", "机器学习工程/MLOps"],
+  "分析": ["数据分析", "数据运营/增长分析", "商业分析/经营分析"],
+  "AI 工程": ["AI 应用/大模型工程", "AI Infra/推理工程"],
+};
+const CITIES = ["不限", "上海", "杭州", "北京", "深圳", "成都", "南京", "无锡", "东莞"];
 
 const mk = (tag, className, text) => {
   const node = document.createElement(tag);
@@ -13,87 +22,110 @@ const mk = (tag, className, text) => {
   return node;
 };
 
-const ICON_GLOBE = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8.2" stroke="currentColor" stroke-width="1.7"/><path d="M4 12h16M12 3.8c2.6 2.2 2.6 14.2 0 16.4M12 3.8c-2.6 2.2-2.6 14.2 0 16.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
-const ICON_TERM = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 7.5 9.2 12 5 16.5M12.5 17h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-const ICON_REFRESH = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M19 12a7 7 0 1 1-2.1-5M19 5v4h-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-
-const icon = (svg) => {
-  const node = mk("span", "jobs-guide__icon");
-  node.innerHTML = svg;
-  return node;
+const chip = (text, on, onToggle) => {
+  const b = mk("button", "intent__chip", text);
+  b.type = "button";
+  b.classList.toggle("is-on", on);
+  b.setAttribute("aria-pressed", String(on));
+  b.addEventListener("click", () => {
+    const next = !b.classList.contains("is-on");
+    b.classList.toggle("is-on", next);
+    b.setAttribute("aria-pressed", String(next));
+    onToggle(next);
+  });
+  return b;
 };
 
-const copyText = async (text, button) => {
-  try {
-    await navigator.clipboard.writeText(text);
-    button.textContent = "已复制";
-  } catch {
-    button.textContent = "复制失败";
-  }
-  setTimeout(() => { button.textContent = "复制"; }, 1600);
-};
-
-const command = (text) => {
-  const row = mk("div", "jobs-guide__cmd");
-  const code = mk("code", null, text);
-  const button = mk("button", "jobs-guide__copy", "复制");
-  button.type = "button";
-  button.addEventListener("click", () => copyText(text, button));
-  row.append(code, button);
-  return row;
-};
-
-const row = (svg, title, text, extra) => {
-  const node = mk("div", "jobs-guide__row");
-  const body = mk("div", "jobs-guide__body");
-  body.append(mk("b", null, title), mk("p", null, text));
-  if (extra) body.append(extra);
-  node.append(icon(svg), body);
-  return node;
-};
-
-const guide = (user) => {
+const intentForm = (persona, onSaved) => {
+  const selected = new Set(persona.target || []);
+  let city = persona.target_base || "";
   const box = mk("section", "jobs-guide");
   const head = mk("header", "jobs-guide__head");
   head.append(
-    mk("h2", "jobs-guide__title", "设置岗位库"),
-    mk("p", "jobs-guide__sub", "在电脑上完成一次，之后回来刷新。"),
+    mk("h2", "jobs-guide__title", "设置求职意向"),
+    mk("p", "jobs-guide__sub", "选方向和城市，我们按意向从共享岗位池里筛。"),
   );
 
   const group = mk("div", "jobs-guide__group");
-  group.append(
-    row(ICON_GLOBE, "登录 BOSS", "在独立 Chrome 里登录自己的账号。", command("bash scripts/setup_boss.sh")),
-    row(ICON_TERM, "采集岗位", "运行后会把岗位推到你的账号。", command(`ARGUS_USER=${user} bash scripts/crawl_jobs.sh`)),
-  );
+  for (const [family, dirs] of Object.entries(DIRECTIONS)) {
+    const block = mk("div", "intent");
+    block.append(mk("b", "intent__family", family));
+    const wrap = mk("div", "intent__chips");
+    dirs.forEach((d) => wrap.append(chip(d, selected.has(d), (on) => on ? selected.add(d) : selected.delete(d))));
+    block.append(wrap);
+    group.append(block);
+  }
 
-  const refresh = mk("button", "jobs-guide__row jobs-guide__row--action");
-  refresh.type = "button";
+  const cityBlock = mk("div", "intent");
+  cityBlock.append(mk("b", "intent__family", "城市"));
+  const sel = mk("select", "intent__select");
+  CITIES.forEach((c) => {
+    const opt = mk("option", null, c);
+    opt.value = c === "不限" ? "" : c;
+    sel.append(opt);
+  });
+  sel.value = city;
+  sel.addEventListener("change", () => { city = sel.value; });
+  cityBlock.append(sel);
+  group.append(cityBlock);
+
+  const note = mk("p", "jobs-guide__note", "共享岗位池是快照，不一定实时在招；方向可多选。");
+  const save = mk("button", "jobs-guide__row jobs-guide__row--action");
+  save.type = "button";
   const body = mk("div", "jobs-guide__body");
-  body.append(mk("b", null, "刷新岗位"), mk("p", null, "采集完成后点这里。"));
-  refresh.append(icon(ICON_REFRESH), body, mk("span", "jobs-guide__chev", "›"));
-  refresh.addEventListener("click", loadJobs);
-  group.append(refresh);
+  body.append(mk("b", null, "保存并查看岗位"), mk("p", null, "选好方向和城市后点这里。"));
+  save.append(body, mk("span", "jobs-guide__chev", "›"));
+  save.addEventListener("click", async () => {
+    if (!selected.size) { note.textContent = "至少选一个方向。"; return; }
+    save.disabled = true;
+    try {
+      await apiJson("/api/persona/targets", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target: [...selected], target_base: city, target_salary: persona.target_salary || "" }),
+      });
+      onSaved();
+    } catch (e) {
+      note.textContent = `保存失败：${e.detail || e.message || e}`;
+      save.disabled = false;
+    }
+  });
+  group.append(save);
 
-  box.append(
-    head,
-    group,
-    mk("p", "jobs-guide__note", "登录只在独立 Chrome 里进行，不要在 Argus 输入 BOSS 密码。手机端看不到这一步，需要电脑。"),
+  box.append(head, group, note);
+  return box;
+};
+
+const emptyState = (persona, total) => {
+  const box = mk("section", "jobs-guide");
+  const head = mk("header", "jobs-guide__head");
+  head.append(
+    mk("h2", "jobs-guide__title", "暂无匹配岗位"),
+    mk("p", "jobs-guide__sub", `当前意向：${persona.target.join("、")}${persona.target_base ? " · " + persona.target_base : ""}。池里共有 ${total ?? "?"} 个岗位，只是这次没有对上的，换个城市或方向试试。`),
   );
+  const edit = mk("button", "jobs-guide__row jobs-guide__row--action");
+  edit.type = "button";
+  const body = mk("div", "jobs-guide__body");
+  body.append(mk("b", null, "修改求职意向"), mk("p", null, "重新选方向和城市。"));
+  edit.append(body, mk("span", "jobs-guide__chev", "›"));
+  edit.addEventListener("click", () => grid.replaceChildren(intentForm(persona, loadJobs)));
+  box.append(head, edit);
   return box;
 };
 
 export const loadJobs = async () => {
   try {
-    const { updated_at, jobs } = await readJson(await api("/api/jobs"));
+    const { updated_at, total, jobs } = await readJson(await api("/api/jobs"));
     const list = Array.isArray(jobs) ? jobs : [];
-    meta.textContent = updated_at ? `${list.length} 个活跃岗位 · 更新于 ${updated_at}` : "";
-    if (!list.length) {
-      const me = await api("/api/me").then(readJson).catch(() => ({}));
-      const user = me?.me?.user || "你的用户名";
-      grid.replaceChildren(guide(user));
+    if (list.length) {
+      meta.textContent = `命中 ${list.length} 个 · 池 ${total ?? "?"} 个（${updated_at} 快照，非市场总量）`;
+      grid.replaceChildren(...list.map(jobCard));
       return;
     }
-    grid.replaceChildren(...list.map(jobCard));
+    const persona = await api("/api/persona").then(readJson).catch(() => ({}));
+    const hasTarget = Array.isArray(persona.target) && persona.target.length;
+    meta.textContent = "";
+    grid.replaceChildren(hasTarget ? emptyState(persona, total) : intentForm(persona, loadJobs));
   } catch (e) {
     meta.textContent = "";
     grid.replaceChildren(errNote(e, "取岗位"));

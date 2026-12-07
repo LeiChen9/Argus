@@ -644,52 +644,39 @@ button { font: inherit; color: inherit; }
 .jobs-guide__row:first-child { border-top: 0; }
 .jobs-guide__row--action { align-items: center; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .jobs-guide__row--action:active { background: var(--bg); }
-.jobs-guide__icon {
-  flex: 0 0 30px;
-  width: 30px;
-  height: 30px;
-  display: grid;
-  place-items: center;
-  border-radius: 8px;
-  background: var(--glow);
-  color: var(--accent);
-}
-.jobs-guide__icon svg { width: 17px; height: 17px; }
 .jobs-guide__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .jobs-guide__body b { font-size: 15px; font-weight: 600; color: var(--ink); }
 .jobs-guide__body p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ink-2); }
-.jobs-guide__cmd {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 4px;
-  padding: 7px 9px;
-  border: 0.5px solid var(--hairline);
-  border-radius: 8px;
-  background: var(--bg);
-}
-.jobs-guide__cmd code {
-  flex: 1;
-  min-width: 0;
-  overflow-x: auto;
-  white-space: nowrap;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
-  color: var(--ink);
-}
-.jobs-guide__copy {
-  flex: 0 0 auto;
-  padding: 2px 4px;
-  border: 0;
-  background: none;
-  color: var(--accent);
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.jobs-guide__copy:active { opacity: .5; }
 .jobs-guide__chev { flex: 0 0 auto; color: var(--ink-3); font-size: 20px; line-height: 1; }
 .jobs-guide__note { margin: 10px 2px 0; font-size: 12px; line-height: 1.55; color: var(--ink-3); }
+
+/* 求职意向选择器 */
+.intent { padding: 14px 16px; border-top: 0.5px solid var(--hairline); }
+.intent:first-child { border-top: 0; }
+.intent__family { display: block; margin-bottom: 8px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.intent__chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.intent__chip {
+  padding: 7px 12px;
+  border: 0.5px solid var(--hairline);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.intent__chip.is-on { border-color: var(--accent); background: var(--glow); color: var(--accent); font-weight: 600; }
+.intent__select {
+  width: 100%;
+  padding: 9px 12px;
+  border: 0.5px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+}
 
 /* ── Career 页 ── */
 .view--career {

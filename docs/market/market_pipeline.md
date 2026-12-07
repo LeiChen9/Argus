@@ -62,7 +62,10 @@ env -u ALL_PROXY -u all_proxy NO_PROXY=127.0.0.1,localhost \
 
 # 8. 复核 + 清洗 + 补采合并 + 分池
 python3 scripts/market/apply_review.py   # review.jsonl -> all_reviewed
-python3 scripts/market/clean_jd.py       # 去噪声 + exp_band + 合并 topup -> all_clean/social/campus
+python3 scripts/market/clean_jd.py       # 去噪声 + exp_band + city 回填 + 合并 topup -> all_clean/social/campus
+
+# 9. 推共享池给线上 Jobs（R2 _shared/market_jobs.jsonl）
+bash scripts/r2_push_market.sh
 ```
 
 ## 脚本
@@ -88,4 +91,5 @@ python3 scripts/market/clean_jd.py       # 去噪声 + exp_band + 合并 topup -
 - BOSS 需要登录态 Chrome 在 9222；登录过期就重新登录。
 - 只读公开接口，不注入、不绕验证码；控制频率。
 - 样本是快照，不是实时在招；刷新要重跑。
+- `clean_jd.py` 会给 `city` 空的记录按 `location` 前缀补国内城市（带字母的记「海外」）；改完重推 R2。
 - `data/` 是事实源，本目录不写 `data/`。

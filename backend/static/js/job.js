@@ -5,7 +5,15 @@ import { go, back as navBack, onLeave, routeId } from "./nav.js";
 import { deRadical, el } from "./dom.js";
 import { api, readJson } from "./api.js";
 
-export const SOURCE = { boss_recommend: "BOSS直聘·为你推荐", liepin: "猎聘" };
+export const SOURCE = {
+  boss_recommend: "BOSS直聘·为你推荐",
+  boss: "BOSS直聘",
+  liepin: "猎聘",
+  meituan: "美团",
+  bytedance: "字节跳动",
+  amazon: "Amazon",
+  smartrecruiters: "SmartRecruiters",
+};
 
 const remembered = new Map();
 let store = null; // /api/jobs 的结果，懒加载一次
@@ -49,7 +57,9 @@ const chips = (label, value) => {
 const render = (job) => {
   document.getElementById("job-htitle").textContent = job.title || "岗位详情";
   const cta = document.getElementById("job-cta");
-  cta.textContent = job.source === "boss_recommend" ? "去 BOSS 直聘投递" : "去猎聘投递";
+  const src = job.source;
+  cta.textContent = src === "boss_recommend" || src === "boss" ? "去 BOSS 直聘投递"
+    : src === "liepin" ? "去猎聘投递" : "去投递";
   cta.href = job.link || "#";
 
   const meta = el("p", "jdetail__meta");

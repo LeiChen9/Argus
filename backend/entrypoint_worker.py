@@ -15,6 +15,7 @@ import api_chat
 import api_read
 import api_write
 import asyncio
+import careers_build
 import common
 import jobs
 import json
@@ -85,6 +86,7 @@ RESUME_PREFIX = "resumes/"
 NO_STORE_PATHS = frozenset({
     "/api/chat/sessions", "/api/chat/delete",
     "/api/chat/history", "/api/chat/messages", "/api/chat/undo",
+    "/api/careers/status", "/api/careers/generate",
 })
 
 
@@ -133,6 +135,28 @@ async def _resolve_user(request) -> str:
     if not raw:
         return ""
     return await api_auth.resolve(raw)
+
+
+async def _load_store(env, user: str) -> None:
+    """把某个用户命名空间下的数据文本灌进 store。fetch 与后台队列共用。"""
+    utils.bind_user(user)
+
+    async def _text(body):
+        return None if body is None else await body.text()
+
+    pre = utils.user_prefix()
+    listed = await env.DATA.list(to_js({"prefix": pre + RESUME_PREFIX}))
+    resume_keys = [obj.key for obj in listed.objects]
+    keys = (*[pre + k for k in STORE_KEYS], *resume_keys)
+    bodies = await asyncio.gather(*[env.DATA.get(k) for k in keys])
+    texts = await asyncio.gather(*[_text(b) for b in bodies])
+    bind_store({k: t for k, t in zip(keys, texts) if t is not None})
+
+
+async def _load_market(env) -> None:
+    obj = await env.DATA.get(jobs.MARKET_KEY)
+    if obj is not None:
+        utils.put_store(jobs.MARKET_KEY, await obj.text())
 
 
 class Default(WorkerEntrypoint):
@@ -194,6 +218,12 @@ class Default(WorkerEntrypoint):
             if path == "/api/jobs":
                 await self._refresh_market()
                 return _no_store(api_read.jobs_list())
+            if path == "/api/careers/generate":
+                if request.method != "POST":
+                    return _no_store(Response.json({"detail": "只收 POST"}, status=405))
+                return _no_store(await self._start_generation())
+            if path == "/api/careers/status":
+                return _no_store(await self._generation_status())
             if path == "/api/careers":
                 return _no_store(api_read.careers_list())
             if path == "/api/persona":
@@ -207,28 +237,12 @@ class Default(WorkerEntrypoint):
         return _no_store(Response.json({"detail": f"没有 {path}"}, status=404))
 
     async def _refresh(self) -> None:
-        """每数据请求前从 R2 拉全量文本灌 store（只拉当前用户命名空间下的）。
-
-        全量而非按需：三个单文件 + 几份简历合计 <300KB，一轮 list + 一轮并行
-        get，I/O 约 200-300ms（不计 CPU），换来领域函数零改造复用。唯一的写方
-        就是 Worker 自己，不存在读到别人旧快照的问题。
-        """
-        async def _text(body):
-            return None if body is None else await body.text()
-
-        pre = utils.user_prefix()
-        listed = await self.env.DATA.list(to_js({"prefix": pre + RESUME_PREFIX}))
-        resume_keys = [obj.key for obj in listed.objects]
-        keys = (*[pre + k for k in STORE_KEYS], *resume_keys)
-        bodies = await asyncio.gather(*[self.env.DATA.get(k) for k in keys])
-        texts = await asyncio.gather(*[_text(b) for b in bodies])
-        bind_store({k: t for k, t in zip(keys, texts) if t is not None})
+        """每数据请求前从 R2 拉当前用户的全量文本灌 store。"""
+        await _load_store(self.env, utils.current_user())
 
     async def _refresh_market(self) -> None:
-        """共享岗位池：不在用户命名空间，只有 /api/jobs 需要，按需拉一次。"""
-        obj = await self.env.DATA.get(jobs.MARKET_KEY)
-        if obj is not None:
-            utils.put_store(jobs.MARKET_KEY, await obj.text())
+        """共享岗位池：不在用户命名空间，按需拉一次。"""
+        await _load_market(self.env)
 
     async def _ping(self, request) -> Response:
         """读真实数据文件并分步计时。R2 往返是 I/O 不计 CPU，其余步骤墙钟≈CPU。"""
@@ -309,6 +323,88 @@ class Default(WorkerEntrypoint):
             "today_is_holiday": holiday,
             "probe_roundtrip_ok": back is not None,
         })
+
+    async def _generation_status(self) -> Response:
+        return Response.json(await self._read_status())
+
+    async def _read_status(self, user: str | None = None) -> dict:
+        key = f"users/{user or utils.current_user()}/careers_status.json"
+        obj = await self.env.DATA.get(key)
+        if obj is None:
+            return {"status": "idle"}
+        try:
+            return json.loads(await obj.text())
+        except Exception:
+            return {"status": "idle"}
+
+    async def _write_status(self, data: dict, user: str | None = None) -> None:
+        key = f"users/{user or utils.current_user()}/careers_status.json"
+        await self.env.DATA.put(key, json.dumps(data, ensure_ascii=False) + "\n")
+
+    async def _start_generation(self) -> Response:
+        """POST /api/careers/generate：任务丢进队列，立刻返回。
+
+        长生成不能挂在请求 / SSE 上（用户切走就断，waitUntil 也撑不住）。队列消费者
+        有最长 15 分钟，能慢慢算；前端只轮询 /api/careers/status。
+        """
+        status = await self._read_status()
+        try:
+            started = float(status.get("started_at") or 0)
+        except (TypeError, ValueError):
+            started = 0
+        if status.get("status") in ("queued", "running") and time.time() - started < 900:
+            return Response.json(status)
+        now = time.time()
+        await self._write_status({"status": "queued", "started_at": now, "updated_at": now})
+        await self.env.CAREER_QUEUE.send(to_js({"user": utils.current_user(), "at": now}))
+        return Response.json({"status": "queued"})
+
+    async def queue(self, batch, env, ctx) -> None:
+        """队列消费者：一个消息 = 一个用户的 Career 生成。"""
+        for msg in batch.messages:
+            try:
+                body = msg.body.to_py() if hasattr(msg.body, "to_py") else msg.body
+                user = body.get("user") or ""
+            except Exception:
+                user = ""
+            if user:
+                await self._run_generation_for(user)
+            try:
+                msg.ack()
+            except Exception:
+                pass
+
+    async def _run_generation_for(self, user: str) -> None:
+        now = time.time()
+        await self._write_status({"status": "running", "started_at": now, "updated_at": now}, user)
+        q: asyncio.Queue = asyncio.Queue()
+
+        async def writer():
+            while True:
+                item = await q.get()
+                if item is None:
+                    return
+                await self._write_status(item, user)
+
+        w = asyncio.create_task(writer())
+
+        def on_progress(evt):
+            q.put_nowait({**evt, "status": "running", "updated_at": time.time()})
+
+        try:
+            await _load_store(self.env, user)
+            await _load_market(self.env)
+            doc = await careers_build.generate(on_progress=on_progress)
+            q.put_nowait({"status": "done", "updated_at": time.time(),
+                          "careers": len(doc.get("careers", []))})
+        except Exception as e:
+            q.put_nowait({"status": "error", "updated_at": time.time(), "detail": str(e)[:1000]})
+        finally:
+            q.put_nowait(None)
+            try:
+                await w
+            except Exception:
+                pass
 
     async def _debug_llm(self, request) -> Response:
         """C1 验收载体 + 常驻运维探针：在 Worker 里真实跑一遍容灾链。

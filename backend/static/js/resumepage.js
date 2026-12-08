@@ -278,6 +278,7 @@ const project = (p, wi, pi, pn) => {
 const experience = (w, wi) => {
   const key = `work${wi}`;
   const box = el("section", "redit__work");
+  box.dataset.work = String(wi);
   box.append(bar(key));
   if (editing !== key) {
     box.append(work(w));   // 只读那套，Chat 卡片同款
@@ -307,6 +308,7 @@ const vw = (s) => [...s].reduce((n, c) => n + (c.charCodeAt(0) > 0x2e80 ? 2 : 1)
 const skills = (list) => {
   const key = "skills";
   const box = el("section", "redit__sect");
+  box.dataset.sect = "skills";
   const head = el("div", "redit__bar");
   head.append(el("h3", "redit__h", "技能"), bar(key));
   box.append(head);
@@ -346,6 +348,7 @@ const skills = (list) => {
 const education = (list) => {
   const key = "edu";
   const box = el("section", "redit__sect");
+  box.dataset.sect = "education";
   const head = el("div", "redit__bar");
   head.append(el("h3", "redit__h", "教育"), bar(key));
   box.append(head);
@@ -397,6 +400,23 @@ const render = (doc) => {
 };
 
 let shown = "";
+// 从 ?focus=<JSON Pointer> 定位到简历里的某一段并闪一下。
+const focusFromUrl = () => {
+  const path = new URLSearchParams(location.search).get("focus") || "";
+  if (!path) return;
+  const tokens = path.split("/").filter(Boolean);
+  let node = null;
+  if (tokens[0] === "work_history") node = document.querySelector(`.redit__work[data-work="${tokens[1]}"]`);
+  else if (tokens[0] === "skills") node = document.querySelector('[data-sect="skills"]');
+  else if (tokens[0] === "education") node = document.querySelector('[data-sect="education"]');
+  if (!node) return;
+  requestAnimationFrame(() => {
+    node.scrollIntoView({ block: "center" });
+    node.classList.add("is-focus");
+    setTimeout(() => node.classList.remove("is-focus"), 2200);
+  });
+};
+
 const show = async (id) => {
   if (!id || shown === id) return;
   // 上一份还没提交的改动要先走完再换人，否则会落到刚打开的那份简历头上。
@@ -412,12 +432,16 @@ const show = async (id) => {
   view = structuredClone(doc);
   render(view);
   go("resumedit");
+  focusFromUrl();
 };
 
 // 站内点击列表行：压一条历史再渲染，返回键/iPhone 侧滑才对得上。
-export const openResume = (id, push = false) => {
+export const openResume = (id, push = false, focus = "") => {
   if (!id) return;
-  if (push) history.pushState({ view: "resumedit" }, "", `/resume/${encodeURIComponent(id)}`);
+  if (push) {
+    const url = `/resume/${encodeURIComponent(id)}` + (focus ? `?focus=${encodeURIComponent(focus)}` : "");
+    history.pushState({ view: "resumedit" }, "", url);
+  }
   show(id);
 };
 

@@ -1,5 +1,5 @@
 import { jobCards } from "./cards.js";
-import { resumeCard } from "./resume.js";
+import { resumeCard, suggestionCard } from "./resume.js";
 import { api, readJson } from "./api.js";
 
 // 当前会话 id 存 localStorage。列表不从这里来——列表是 R2 上真实存在的
@@ -530,6 +530,16 @@ const sendMessage = async (message) => {
     const data = await readStream(res, pending);
     if (!data) throw new Error("连接中断");
     if (data.jobs?.length) show(row("them", null, jobCards(data.jobs)));
+    if (data.suggestions?.length) {
+      // 同一段经历/项目的多个字段合并成一张卡，避免并列一堆重复上下文的框。
+      const groups = new Map();
+      for (const s of data.suggestions) {
+        const key = s.group || `${s.career_id}:${s.path}`;
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(s);
+      }
+      for (const group of groups.values()) show(suggestionCard(group));
+    }
     if (data.resume) showResume(data.resume);
     loadSessions();  // 会话可能刚落 R2（首轮），刷新标题与时间
   } catch (err) {
@@ -562,23 +572,52 @@ form.addEventListener("submit", async (event) => {
     file.value = "";
     chip.hidden = true;
     const pending = showTyping();
-    const body = new FormData();
-    body.append("file", picked);
     try {
-      const res = await api("/api/persona/init", { method: "POST", body });
-      const data = await readJson(res);
-      if (!res.ok) {
-        show(row("them", `解析失败：${data.detail || res.status}`));
-        return;
+      const isPdf = picked.type === "application/pdf" || /\.pdf$/i.test(picked.name);
+      let res = null;
+      if (isPdf) {
+        const { extractPdfText } = await import("./pdftext.js");
+        let text = "";
+        try {
+          text = await extractPdfText(picked);
+        } catch {
+          text = "";
+        }
+        if (!text || text.length < 20) {
+          show(row("them", "这份 PDF 没读出文字（可能是扫描件、损坏或加密）。换成文字版 PDF，或传 md/txt。"));
+        } else {
+          res = await api("/api/persona/init", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text, filename: picked.name }),
+          });
+        }
+      } else {
+        const body = new FormData();
+        body.append("file", picked);
+        res = await api("/api/persona/init", { method: "POST", body });
       }
-      const n_work = data.work_history?.length ?? 0;
-      const n_skill = data.skills?.length ?? 0;
-      const n_edu = data.education?.length ?? 0;
-      show(row("them", `解析完成：${n_work} 段经历，${n_skill} 项技能，${n_edu} 段教育`));
+      if (res) {
+        const data = await readJson(res);
+        if (!res.ok) {
+          show(row("them", `解析失败：${data.detail || res.status}`));
+        } else {
+          const n_work = data.work_history?.length ?? 0;
+          const n_skill = data.skills?.length ?? 0;
+          const n_edu = data.education?.length ?? 0;
+          show(row("them", `解析完成：${n_work} 段经历，${n_skill} 项技能，${n_edu} 段教育`));
+        }
+      }
     } catch (err) {
       show(row("them", `解析失败：${err.message}`));
     } finally {
       pending.remove();
+    }
+    // 附件之外，输入框里的话也要照常发出去——之前这里直接 return，把文字吞了。
+    if (message) {
+      input.value = "";
+      fit();
+      await sendMessage(message);
     }
     return;
   }

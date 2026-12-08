@@ -10,7 +10,7 @@
 
 import { el, fold } from "./dom.js";
 import { go } from "./nav.js";
-import { api, errNote } from "./api.js";
+import { api } from "./api.js";
 
 const VERDICT_CLASS = { 进面试: "is-in", 边缘: "is-edge", 不进: "is-out" };
 
@@ -109,3 +109,104 @@ export const loadIndex = () =>
 /** Career 页用：索引转成 career_id → 条目的表。取不到就当没有，不报错。 */
 export const fetchResumes = () =>
   loadIndex().then((rows) => new Map((rows ?? []).map((r) => [r.career_id, r])));
+
+/** Chat 里的「AI 建议」卡：同一段经历/项目的多个字段合并成一张卡，
+    上下文只出现一次，改动字段用左侧色条标出，一键全部写入。
+    items 由后端 propose_resume_edit 生成，同 group 的归到一起：
+    {career_id, path, group, label, context, before, after}。 */
+export const suggestionCard = (items) => {
+  const list = (Array.isArray(items) ? items : [items]).filter(Boolean);
+  const first = list[0] || {};
+  const box = el("div", "suggest");
+  const head = el("div", "suggest__head");
+  const title = list.length > 1 ? `${list.length} 处改动` : (first.label || "简历改动");
+  head.append(el("span", "suggest__badge", "AI 建议"), el("span", "suggest__label", title));
+  box.append(head);
+
+  const ctx = first.context || {};
+  const bits = [ctx.company, ctx.role, ctx.dates, ctx.school, ctx.degree, ctx.major].filter(Boolean);
+  if (bits.length) box.append(el("p", "suggest__ctx", bits.join("  ›  ")));
+  else if (ctx.section) box.append(el("p", "suggest__ctx", ctx.section));
+
+  const fields = list.map((s) => {
+    const wrap = el("div", "suggest__field");
+    const lab = el("span", "suggest__fieldlabel", s.label || "内容");
+    if (s.context?.project) lab.append(el("span", "suggest__proj", ` · ${s.context.project}`));
+    const ta = document.createElement("textarea");
+    ta.className = "suggest__input";
+    ta.value = s.after || "";
+    wrap.append(lab, ta);
+    box.append(wrap);
+    return { s, ta };
+  });
+
+  const befores = list.filter((s) => s.before);
+  if (befores.length) {
+    const det = document.createElement("details");
+    det.className = "suggest__before";
+    const sum = document.createElement("summary");
+    sum.textContent = "看原文";
+    det.append(sum);
+    befores.forEach((s) => {
+      const row = el("div", "suggest__beforerow");
+      row.append(el("b", null, s.label || ""), el("p", "suggest__beforetext", s.before));
+      det.append(row);
+    });
+    box.append(det);
+  }
+
+  const actions = el("div", "suggest__actions");
+  const apply = el("button", "suggest__apply", list.length > 1 ? "全部用到简历" : "用到简历");
+  apply.type = "button";
+  const locate = el("button", "suggest__ghost", "在简历里定位");
+  locate.type = "button";
+  const dismiss = el("button", "suggest__ghost", "不用了");
+  dismiss.type = "button";
+  const note = el("p", "suggest__note", "");
+  actions.append(apply, locate, dismiss);
+  box.append(actions, note);
+
+  const openAt = () =>
+    import("./resumepage.js").then(({ openResume }) => openResume(first.career_id, true, first.path));
+
+  const done = (text) => {
+    fields.forEach(({ ta }) => { ta.disabled = true; });
+    actions.remove();
+    note.textContent = "";
+    const row = el("div", "suggest__done");
+    row.append(el("span", null, text));
+    const go = el("button", "suggest__ghost", "去 Resume 看");
+    go.type = "button";
+    go.addEventListener("click", openAt);
+    row.append(go);
+    box.append(row);
+  };
+
+  apply.addEventListener("click", async () => {
+    const ops = [];
+    for (const { s, ta } of fields) {
+      const value = ta.value.trim();
+      if (!value) { note.textContent = "有内容为空"; return; }
+      ops.push({ op: "set", path: s.path, value });
+    }
+    apply.disabled = true;
+    try {
+      const res = await api(`/api/resumes/${encodeURIComponent(first.career_id)}/edits`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ops, reason: `AI 建议（用户确认，${ops.length} 处）` }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.detail || `HTTP ${res.status}`);
+      }
+      done(`已写入 ${ops.length} 处`);
+    } catch (e) {
+      apply.disabled = false;
+      note.textContent = `没写上：${e.message || e}`;
+    }
+  });
+  locate.addEventListener("click", openAt);
+  dismiss.addEventListener("click", () => box.remove());
+  return box;
+};

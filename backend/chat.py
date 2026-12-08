@@ -23,7 +23,7 @@ from sessions import (
 from utils import load_file
 from tools import (
     auto_compact, read_persona, read_careers,
-    start_resume, read_resume, critique_resume, analyze_jd,
+    start_resume, read_resume, critique_resume, analyze_jd, propose_resume_edit,
 )
 from resume import (
     DIRECTIVE,
@@ -51,7 +51,7 @@ read_resume(career_id) 读 data/resumes 下他自己改过的那份简历。没�
 
 **简历**：用户想为某个职能准备简历时（不管是他说「我想投经营分析」还是「帮我改改简历」），
 你自己判断该针对哪个职能，调 start_resume 开始跟他聊——不要问用户要点哪个按钮。
-简历**由用户自己在 Resume 页亲手改**，你不要替他写，也不要问要不要帮他写。"""
+用户要改/翻译/润色简历某段时，调 propose_resume_edit（path + 新文本）生成建议卡，用户在卡片里改好点「用到简历」才落盘——你不能直接改他的文件。回复只说改的是哪一段、为什么，不要把整段文本再贴一遍。"""
 
 
 async def _current_resume(sid: str) -> dict | None:
@@ -147,6 +147,22 @@ TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "propose_resume_edit",
+            "description": "用户想改简历的某一处（翻译/润色/改写）时调它：生成一张建议卡，用户确认后才写入。path 是 JSON Pointer（如 /work_history/0/projects/1/description），先 read_resume 确认结构；value 是改好的新文本。不要直接把整段文本贴进回复，卡片里会显示。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "career_id": {"type": "string", "description": "career_id"},
+                    "path": {"type": "string", "description": "JSON Pointer，指向简历里的一个文本字段"},
+                    "value": {"type": "string", "description": "改好的新文本"},
+                },
+                "required": ["career_id", "path", "value"],
+            },
+        },
+    },
 ]
 
 READERS = {
@@ -159,6 +175,7 @@ RESUME_TOOLS = {
     "start_resume": start_resume,
     "read_resume": read_resume,
     "critique_resume": critique_resume,
+    "propose_resume_edit": propose_resume_edit,
 }
 
 # 起标题是一类典型的 subagent 调用：不带工具、输入短、只要一行结果。groq 的
@@ -215,6 +232,7 @@ async def _answer(sid: str, message: str, on_delta=None, on_reset=None) -> dict:
     再拼响应**——响应丢了（客户端取消、断流）也还能从 history 捞回来。
     """
     cards = None
+    suggestions = []
     messages = await _messages(sid, message)
     msg = None
     # max_tokens=4096：SYSTEM_PROMPT 要求简短，但 1024 实测会把正常回答切断
@@ -233,7 +251,7 @@ async def _answer(sid: str, message: str, on_delta=None, on_reset=None) -> dict:
             msg = await call_llm_async(messages, tools=TOOLS, max_tokens=4096,
                                        pinned=pin, allow_endpoints=common.CHAT_ENDPOINTS)
         if not msg["tool_calls"]:
-            return await _finish(sid, message, msg, cards)
+            return await _finish(sid, message, msg, cards, suggestions)
         pin = msg["model"]
         # tool_calls 回带要原样：Gemini 3 要求多轮函数调用带回首轮的
         # thought_signature（extra_content 里），重建三件套会丢，下一步直接 400。
@@ -244,15 +262,21 @@ async def _answer(sid: str, message: str, on_delta=None, on_reset=None) -> dict:
         for t in msg["tool_calls"]:
             # 工具崩了不炸整轮：args 解析、执行任一环节抛错都折成 error result
             # 喂回模型，让它自己绕路（答客/换工具），由 MAX_TOOL_STEPS 控次数。
+            name = _tc_fn(t, "name")
             try:
-                result, found = await _execute_tool(sid, _tc_fn(t, "name"),
+                result, found = await _execute_tool(sid, name,
                                                     json.loads(_tc_fn(t, "arguments") or "{}"))
             except Exception as e:
                 result, found = {"status": "error", "detail": str(e)[:200]}, None
+            # 建议卡是给前端渲染的，不喂回模型（否则它会照着念一遍）；塞进这一轮的响应。
+            if name == "propose_resume_edit" and isinstance(result, dict):
+                sg = result.pop("suggestion", None)
+                if sg:
+                    suggestions.append(sg)
             cards = found or cards
             messages.append({"role": "tool", "tool_call_id": _tc(t, "id"),
                              "content": json.dumps(result, ensure_ascii=False)})
-    return await _finish(sid, message, msg, cards)
+    return await _finish(sid, message, msg, cards, suggestions)
 
 
 async def _messages(sid: str, message: str) -> list[dict]:
@@ -272,7 +296,8 @@ async def _messages(sid: str, message: str) -> list[dict]:
     ]
 
 
-async def _finish(sid: str, message: str, msg: dict, cards: list | None) -> dict:
+async def _finish(sid: str, message: str, msg: dict, cards: list | None,
+                  suggestions: list | None = None) -> dict:
     """把这一轮落进会话并拼出响应。落盘在拼响应之前，响应丢了也还能捞回来。"""
     sess = await _load_session(sid)
     reply = msg["content"] or ""
@@ -289,6 +314,8 @@ async def _finish(sid: str, message: str, msg: dict, cards: list | None) -> dict
     resp = {"reply": render_markdown(reply), "model": msg["model"]}
     if cards:
         resp["jobs"] = cards
+    if suggestions:
+        resp["suggestions"] = suggestions
     card = await _resume_card(sid)
     if card:
         resp["resume"] = card

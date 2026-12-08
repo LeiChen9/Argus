@@ -4,6 +4,136 @@
 
 ---
 
+## 2026-12-07 — 简历改动：AI 建议卡（可改 + 一键写入 + 定位）
+
+- 新工具 `propose_resume_edit(career_id, path, value)`：只生成建议、不落盘；后端读真实简历
+  解析出「公司/职位/项目/字段 + 原文」，随响应返回 `suggestions`。
+- Chat 内联「AI 建议」卡：上下文面包屑 + 可编辑文本 + 原文折叠 +
+  「用到简历」「在简历里定位」「不用了」。
+- 「用到简历」走既有 `/api/resumes/{id}/edits`，reason 记「AI 建议（用户确认）」；写入后卡片收尾成「已写入」。
+- 「在简历里定位」：`/resume/<id>?focus=<JSON Pointer>`，Resume 页滚动到对应段并闪一下。
+- system prompt / DIRECTIVE 放开：要改/翻译/润色时调 `propose_resume_edit`，不要直接写文件、
+  不要把整段文本再贴一遍。
+- 验证：工具单测（职位 / 项目 / 错误 path）通过；JS / py 语法检查通过。已部署 `3fc08529`。
+
+**已知限制**：建议卡是当前这一轮的派生 UI，刷新页面后不会回滚（已应用的改动会留在简历里）。
+
+---
+
+## 2026-12-07 — 支持 PDF 简历上传
+
+- 新增 `backend/static/js/pdftext.js`：动态 import 本地 vendored pdf.js，在浏览器里抽 PDF
+  文本（避开通 pyodide 解析 PDF 的 CPU 开销）。
+- `chat.js`：选中 PDF 时先抽文本，再 POST JSON `{text, filename}`；抽不出文字（扫描件）/
+  文件损坏时给明确提示，引导改传文字版 PDF 或 md/txt。
+- `api_write.persona_init`：支持 JSON 文本（上限 200KB），multipart md/txt 路径不变。
+- `index.html` / `intro.js`：`accept` 加 `.pdf`，文案改成「PDF / md / txt」。
+- 资源：`backend/static/vendor/pdfjs/`（`pdf.min.mjs` 352KB + `pdf.worker.min.mjs` 1.37MB，Apache-2.0）。
+
+- 修复：附件在时输入框的文字被吞——现在附件解析完，文字照常作为一条消息发出。
+
+**验证**：线上资源 `content-type: text/javascript`；空文本 POST → 400；JS / py 语法检查通过。
+已部署 `1cb01bd6`。
+
+**限制**：扫描件 / 图片型 PDF 抽不出文字，会提示换文字版或 md/txt。
+
+---
+
+## 2026-12-07 — Career 生成改队列后台（最终方案）
+
+前两次尝试（SSE 长连接、`ctx.waitUntil`）都失败：手机上切走 fetch 断；`waitUntil`
+响应一返回就被运行时收走。最终改用 Cloudflare Queue：
+
+- `wrangler.jsonc` 加 `queues`（生产者/消费者 `argus-careers`，batch=1）。
+- `POST /api/careers/generate` 只写状态 + 入队，立刻返回 `{"status":"queued"}`；
+  新增 `GET /api/careers/status`；前端 `career.js` 改轮询（切走回来自动接上）。
+- 队列消费者 `Default.queue`（最长 15 分钟）：`_load_store` 灌该用户数据 →
+  `careers_build.generate` → 写状态。
+- LLM 调用回到**非流式**并给可配置超时（`call_llm_async(..., timeout=240)`）——
+  队列消费者里流式 `js_fetch` 不可靠；消费者能等，20s 默认超时会误杀。
+- 保留：`max_tokens=16384`、`clean_llm_json(strict=False)`、输入封顶 60、能力并发。
+
+**验证**：线上 riceball 真实跑通——`queued → cluster(~37s) → capabilities 并发 → done`，
+总 **~82s**；3 个 Career，能力 20/14/12；R2 落 `users/riceball/careers.json`。
+版本 `bd6b369c`。
+
+**注意**：`_run_generation_for` 里对每个消息 ack，失败只写状态不重试（生成内部已有模型容灾）。
+
+---
+
+## 2026-12-07 — 修 Career 生成「所有模型均不可用」
+
+**症状**：线上点生成 Career，报「所有模型均不可用 … gemini-3.5-flash HTTP 400 location …」。
+gemini 只是最后兜底；实际是链首的 `glm-5.3-flash` 先挂了。
+
+**根因**：Career 的聚类 / 能力抽取用的是 `call_llm_async`（非流式）。reasoning 模型
+非流式要等整段生成完才回到响应头，实测一次能力抽取要 **34.8s**，撞上 `_fetch_create`
+的 20s 超时；随后整条链逐个失败，最后 gemini 因地区限制收尾。
+
+**修复**
+
+- Career 两处调用改 `call_llm_stream_async` + 空回调，首 token 即回头，绕开 20s 头等待。
+- `max_tokens=16384`：8192 会被 reasoning tokens 吃光、JSON 截断（实测 27 岗一次推理 ~5000 token）。
+- `clean_llm_json` 改 `strict=False`：reasoning 模型会在 JSON 字符串里吐裸换行，严格模式报
+  `Invalid control character`。
+- 聚类输入按列表等距抽样封顶 `MAX_CLUSTER_JOBS=60`；能力抽取改 `asyncio.gather` 并发
+  （3 个 Career 从串行 ~5 分钟压到 ~1 次耗时）。
+- SSE 心跳从 `: keepalive` 注释改成 `progress` data 事件（部分代理不把注释算数据流）。
+- Career 生成错误信息截断从 200 放宽到 1000，能看到完整「经过」。
+
+**验证**
+
+- 线上 `/api/debug/llm` 用同尺寸 prompt 流式跑通（48–56s，HTTP 200）。
+- 用 riceball 真实 27 岗输入离线跑真实 `generate()`（真 opencode 模型）：4 次调用 → 3 个 Career，
+  能力 17/17/21；总 355s（串行）→ 改并发后应显著下降。
+- 桩测：streaming / max_tokens / cap / `strict=False` / 并发 gather 全过。
+- 已部署 `80411e58`（含上述全部修复）。
+
+**已知风险**：生成本身有 2–3 分钟，长 SSE 依赖客户端不断线；本机经代理测试约 30s 会被
+掐（直连被墙），无法在此环境端到端复现，需在浏览器里验证。
+
+---
+
+## 2026-12-07 — Career 一键生成 + 模型链切 OpenCode Go
+
+**Career（S1）**
+
+- 新增 `backend/careers_build.py`：把聚类 prompt / `build_messages` / `verify` /
+  `CAPABILITY_PROMPT` 收敛成共用模块；`generate(on_progress)` 一次跑完「按意向过滤
+  共享池 → 聚类 → 逐个 Career 抽能力 → 回填卡片字段 → 落该用户 `careers.json`」。
+- `POST /api/careers/generate` 改成 SSE（`_careers_generate_stream`，5s 心跳），推
+  `progress`/`reply`/`error`；前端 `career.js` 无 Career 时软引导（无意向→去选方向；
+  有意向→生成按钮），生成时显示进度条 + 已用时 + 预估剩余。
+- 离线 `build_careers.py` / `extract_capabilities.py` 改为从 `careers_build` 引入，
+  不再各存一份 prompt。
+- `index.html` 的 Career 占位文案从「去跑 build_careers.py」改成「加载中…」。
+
+**模型链**
+
+- `common.MODEL_CHAIN` 链首切到 OpenCode Go 网关：`glm-5.3-flash` → `qwen3.8-flash`
+  （`https://opencode.ai/inference/go/openai/v1`，OpenAI 兼容，需 `x-opencode-session`
+  路由头），原链保留兜底。
+- 端点 key：离线 `.env` 的 `opencode_apiKey`；Worker secret `OPENCODE_API_KEY`。
+- `parse_resume` / `critique` / 起标题的 pin 未动（reasoning 模型短 `max_tokens` 易只吐
+  reasoning，结构化 JSON 也更毛刺）。
+
+**验证**
+
+- 直连探针：两模型 200；tools、流式、streaming tool_calls、temperature 均正常。
+- 接线测试（桩 fetch）：glm 失败自动降级 qwen，URL / Authorization / session 头正确。
+- `py_compile` 通过。
+- 已部署 `56c9040c`，`OPENCODE_API_KEY` 已设；线上 `/api/debug/llm` 命中 `glm-5.3-flash`。
+- 未在线上触发 `/api/careers/generate`（会覆盖 lbb 现有 `careers.json`，留给用户在 UI 里点）。
+
+**注意**
+
+- 线上要用新模型必须先 `wrangler secret put OPENCODE_API_KEY`，否则 opencode 缺 key
+  立即降级回原链（功能不受影响，但没用上）。
+- `resume.ensure_all` 仍在打开 Career/Resume 时给所有 Career 建底稿，和「只建相关
+  一两份」的软策略还不一致。
+
+---
+
 ## 2026-12-07 — Jobs 接入共享岗位池与意向过滤
 
 把 `market/sampled_final/all_social.jsonl` 变成全员共享的岗位池，Jobs 页从「每用户 BOSS 采集 + 登录引导」改为「共享池按意向过滤」。

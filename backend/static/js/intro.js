@@ -26,7 +26,7 @@ const SLIDES = [
     art: `<div class="intro__map"><div class="intro__card"><b>目标岗位</b><span>同类岗位已经归好类</span></div><div class="intro__card"><b>能力地图</b><span>核心能力 · 加分项</span></div></div>`,
     title: "先看清方向，再准备怎么讲。",
     text: "Jobs 和 Career 帮你看岗位和能力地图；面试怎么讲，可以在 Chat 里先过一遍。",
-    note: "有简历就传 md/txt；顶部头像随时回首页。",
+    note: "有简历就传 PDF / md / txt；顶部头像随时回首页。",
     start: true,
   },
 ];

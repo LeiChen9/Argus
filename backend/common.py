@@ -125,6 +125,18 @@ def groq_client() -> OpenAI:
     return OpenAI(api_key=read_env_key(ep["key"]), base_url=ep["base_url"])
 
 
+@cache
+def opencode_client() -> OpenAI:
+    """OpenCode 的 Go 网关（OpenAI 兼容）。x-opencode-session 是它要求的路由标记，
+    缺失会 400 MissingSessionID；每个进程一个稳定值即可。"""
+    from openai import OpenAI
+    import uuid
+
+    ep = ENDPOINTS["opencode"]
+    return OpenAI(api_key=read_env_key(ep["key"]), base_url=ep["base_url"],
+                  default_headers={"x-opencode-session": str(uuid.uuid4())})
+
+
 # Groq 免费层输入上限 8000 token/分钟，超了直接 413。crawler 那种 2 万 token 的
 # 抽取请求会被 Groq 连拒三次再降级到 Gemini，白等约 1 秒——按 token 数提前跳过。
 GROQ_MAX_INPUT_TOKENS = 7000
@@ -142,6 +154,7 @@ ENDPOINTS = {
     "requesty": {"base_url": "https://router.requesty.ai/v1/", "key": "requesty_apiKey", "env": "REQUESTY_API_KEY"},
     "openrouter": {"base_url": "https://openrouter.ai/api/v1/", "key": "openrouter_apiKey", "env": "OPENROUTER_API_KEY"},
     "groq": {"base_url": "https://api.groq.com/openai/v1/", "key": "groq_apiKey", "env": "GROQ_API_KEY"},
+    "opencode": {"base_url": "https://opencode.ai/inference/go/openai/v1/", "key": "opencode_apiKey", "env": "OPENCODE_API_KEY"},
 }
 
 
@@ -197,6 +210,8 @@ def deepseek_open(now: datetime | None = None) -> bool:
 # 链从 8 条缩到 6 条，每一步的失败成本从 ~21s 降到毫秒级。
 # 2026-10-19 重新接入 kilo 的两个免费模型（实测工具调用/流式均正常）。
 MODEL_CHAIN = [
+    {"name": "glm-5.3-flash", "endpoint": "opencode"},
+    {"name": "qwen3.8-flash", "endpoint": "opencode"},
     {"name": "minimax/minimax-m3.1-flash:free", "endpoint": "kilo"},
     {"name": "command-a-plus-05-2026", "endpoint": "cohere"},
     {"name": "command-a-reasoning-08-2025", "endpoint": "cohere"},
@@ -219,7 +234,7 @@ MODEL_CHAIN = [
 # chat（带工具的主 agent）走这几家。gpt-oss-120b 实测带 tools 正常（能纯文本回复、
 # 也能正确发起 tool_call），故纳入容灾链；它受 max_input_tokens 闸门约束，上下文超
 # ~7K token 时自动跳过，只有短对话（含首轮）才轮到它。见 _run_chain 的 allow_endpoints。
-CHAT_ENDPOINTS = frozenset({"gemini", "agnes", "kilo", "cohere", "requesty", "openrouter", "groq", "deepseek"})
+CHAT_ENDPOINTS = frozenset({"gemini", "agnes", "kilo", "cohere", "requesty", "openrouter", "groq", "deepseek", "opencode"})
 
 
 # ── Worker 侧 bindings 注入 ───────────────────────────────────────────────
@@ -244,6 +259,18 @@ def _worker_key(endpoint: str) -> str:
     if not val:
         raise RuntimeError(f"Worker 缺 secret {ENDPOINTS[endpoint]['env']}（wrangler secret put {ENDPOINTS[endpoint]['env']}）")
     return str(val)
+
+
+_OPENCODE_SESSION = None
+
+
+def _opencode_session() -> str:
+    """Worker 侧 opencode 路由标记。整个 isolate 一个值，保持黏性。"""
+    global _OPENCODE_SESSION
+    if _OPENCODE_SESSION is None:
+        import js
+        _OPENCODE_SESSION = str(js.crypto.randomUUID())
+    return _OPENCODE_SESSION
 
 
 def active_chain() -> list[dict]:
@@ -282,13 +309,13 @@ def clean_llm_json(raw: str) -> dict:
         body = body.rsplit("```", 1)[0].strip()
     for _ in range(2):
         try:
-            return json.loads(body)
+            return json.loads(body, strict=False)
         except json.JSONDecodeError:
             s, e = body.find("{"), body.rfind("}")
             if s >= 0 and e > s:
                 body = body[s:e + 1]
             body = re.sub(r",\s*([}\]])", r"\1", body)
-    return json.loads(body)
+    return json.loads(body, strict=False)
 
 
 # ── 传输层 ────────────────────────────────────────────────────────────────
@@ -356,10 +383,11 @@ _SDK_FACTORIES = {
     "requesty": requesty_client,
     "openrouter": openrouter_client,
     "groq": groq_client,
+    "opencode": opencode_client,
 }
 
 
-async def _sdk_create(item, messages, tools, temperature, max_tokens, on_delta=None) -> dict:
+async def _sdk_create(item, messages, tools, temperature, max_tokens, on_delta=None, timeout=None) -> dict:
     """离线传输：openai SDK。离线只跑非流式，Worker 的流式走 _fetch_create。"""
     resp = _SDK_FACTORIES[item["endpoint"]]().chat.completions.create(
         model=item["name"], messages=messages,
@@ -368,41 +396,42 @@ async def _sdk_create(item, messages, tools, temperature, max_tokens, on_delta=N
     return {"content": msg.content, "tool_calls": msg.tool_calls}
 
 
-async def _fetch_create(item, messages, tools, temperature, max_tokens, on_delta=None) -> dict:
+async def _fetch_create(item, messages, tools, temperature, max_tokens, on_delta=None, timeout=None) -> dict:
     """Worker 传输：js.fetch 打 OpenAI 兼容端点。
 
-    js / pyodide 的 import 在函数内：离线 CPython 里它们不存在，而本模块被离线
-    脚本共享；离线永远不进这个函数，import 失败无从发生。
+    timeout 默认 20s：上游挂住不返头时降级到链上下一个模型。后台队列里的长任务
+    （Career 生成）传更大的值——消费者有 15 分钟，不该被 20s 掐。
     """
     import js
     from pyodide.ffi import to_js
     from workers import fetch as js_fetch
 
+    t = float(timeout) if timeout else 20.0
     url = ENDPOINTS[item["endpoint"]]["base_url"] + "chat/completions"
     stream = on_delta is not None
     payload = json.dumps({"model": item["name"], "messages": messages,
                           **_chat_kwargs(tools, temperature, max_tokens, stream)})
-    # 20s 兜底：上游挂住不返头时降级到链上下一个模型，而不是拖死整轮对话。
-    # 只包住「等响应头」——流式响应本来就长，包全程会把正常长回答掐掉。
-    # 20s 对链上所有模型都宽；kilo 的 nemotron 实测挂 30s，这条就是为它设的。
+    headers = {
+        "authorization": f"Bearer {_worker_key(item['endpoint'])}",
+        "content-type": "application/json",
+    }
+    if item["endpoint"] == "opencode":
+        headers["x-opencode-session"] = _opencode_session()
     try:
-        resp = await asyncio.wait_for(js_fetch(url, method="POST", headers={
-            "authorization": f"Bearer {_worker_key(item['endpoint'])}",
-            "content-type": "application/json",
-        }, body=payload), timeout=20.0)
+        resp = await asyncio.wait_for(js_fetch(url, method="POST", headers=headers, body=payload), timeout=t)
     except asyncio.TimeoutError:
-        raise RuntimeError(f"{item['name']} 20s 未响应")
+        raise RuntimeError(f"{item['name']} {t:.0f}s 未响应")
     if resp.status != 200:
         try:
-            text = await asyncio.wait_for(resp.text(), timeout=20.0)
+            text = await asyncio.wait_for(resp.text(), timeout=t)
         except asyncio.TimeoutError:
             text = "(body timeout)"
         raise RuntimeError(f"{item['name']} HTTP {resp.status}: {text[:200]}")
     if not stream:
         try:
-            body_json = await asyncio.wait_for(resp.json(), timeout=20.0)
+            body_json = await asyncio.wait_for(resp.json(), timeout=t)
         except asyncio.TimeoutError:
-            raise RuntimeError(f"{item['name']} 响应体 20s 未返回")
+            raise RuntimeError(f"{item['name']} 响应体 {t:.0f}s 未返回")
         msg = body_json["choices"][0]["message"]
         return {"content": msg.get("content"), "tool_calls": msg.get("tool_calls"),
                 "usage": body_json.get("usage")}
@@ -538,7 +567,7 @@ def last_trace() -> list[dict]:
 
 async def _run_chain(create, messages: list[dict], *, tools=None, temperature=0.7,
                      pinned=None, max_tokens=None, on_delta=None, on_reset=None,
-                     allow_endpoints=None) -> dict:
+                     allow_endpoints=None, timeout=None) -> dict:
     """统一 LLM 调用，按 active_chain 顺序故障转移。返回消息内容与实际模型名。
 
     pinned 把指定模型提到链首，**只影响第一次尝试**：它失败仍照常降级到链上其余模型。
@@ -575,7 +604,8 @@ async def _run_chain(create, messages: list[dict], *, tools=None, temperature=0.
 
         try:
             msg = await create(item, messages, tools, temperature, max_tokens,
-                               attempt_delta if on_delta is not None else None)
+                               attempt_delta if on_delta is not None else None,
+                               timeout=timeout)
             # 200 但既没正文也没工具调用 = 这家给不出东西，按失败降级到链上下一个模型。
             if not (msg.get("content") or "").strip() and not msg.get("tool_calls"):
                 raise RuntimeError("空响应（无正文、无工具调用）")
@@ -608,20 +638,20 @@ def call_llm(messages: list[dict], *, tools=None, temperature=0.7,
 
 
 async def call_llm_async(messages: list[dict], *, tools=None, temperature=0.7,
-                         pinned=None, max_tokens=None, allow_endpoints=None) -> dict:
+                         pinned=None, max_tokens=None, allow_endpoints=None, timeout=None) -> dict:
     """Worker 入口：fetch 传输。chat 上 Worker 时换这个（C2）。"""
     return await _run_chain(_fetch_create, messages, tools=tools,
                             temperature=temperature, pinned=pinned, max_tokens=max_tokens,
-                            allow_endpoints=allow_endpoints)
+                            allow_endpoints=allow_endpoints, timeout=timeout)
 
 
 async def call_llm_stream_async(messages: list[dict], on_delta, *, tools=None, temperature=0.7,
                                 pinned=None, max_tokens=None, on_reset=None,
-                                allow_endpoints=None) -> dict:
+                                allow_endpoints=None, timeout=None) -> dict:
     """Worker 流式入口：fetch 传输，语义同 call_llm_async。"""
     return await _run_chain(_fetch_create, messages, tools=tools, temperature=temperature,
                             pinned=pinned, max_tokens=max_tokens, on_delta=on_delta,
-                            on_reset=on_reset, allow_endpoints=allow_endpoints)
+                            on_reset=on_reset, allow_endpoints=allow_endpoints, timeout=timeout)
 
 
 async def ask_json_async(prompt: str, blocks: list[str], temperature: float = 0.7,

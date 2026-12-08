@@ -14,6 +14,13 @@
     "not_found_handling": "single-page-application"
   },
 
+  // Career 生成是分钟级长任务，不能挂在请求/SSE 上。生产者丢进队列，
+  // 消费者有最长 15 分钟慢慢算；前端轮询 /api/careers/status。
+  "queues": {
+    "producers": [{ "binding": "CAREER_QUEUE", "queue": "argus-careers" }],
+    "consumers": [{ "queue": "argus-careers", "max_batch_size": 1, "max_retries": 1 }]
+  },
+
   // 线上数据面：离线管线在本机跑、产物推 R2，Worker 只读（+ chat/resume/persona 的写）。
   // bucket 私有，不开公开 URL——与 Drift 的浏览器直连公开 R2 不同，这里一律经 Worker。
   "r2_buckets": [

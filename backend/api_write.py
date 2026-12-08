@@ -10,7 +10,7 @@ from workers import Response
 
 import common
 import resume
-from persona import init_persona_from_text, read_upload, save_targets
+from persona import init_persona_from_text, read_upload, save_targets, MAX_BYTES
 
 VALID_OPS = {"set", "add", "remove", "move"}
 
@@ -25,13 +25,27 @@ class Bad(Exception):
 
 
 async def persona_init(request) -> Response:
-    """POST /api/persona/init：传简历 md/txt，LLM 抽成 persona 落 R2。"""
+    """POST /api/persona/init：传简历 md/txt（multipart）或前端抽好的文本（JSON）。
+
+    PDF 由前端 pdf.js 抽文本后走 JSON，避开 pyodide 解析 PDF 的 CPU 开销。
+    """
     try:
-        form = await request.form_data()
-        f = form.get("file")
-        if f is None:
-            raise Bad("没有 file 字段")
-        text = read_upload(f.name, await f.bytes())
+        ctype = (request.headers.get("content-type") or "").lower()
+        if "application/json" in ctype:
+            body = await request.json()
+            if not isinstance(body, dict):
+                raise Bad("请求体不是合法 JSON")
+            text = (str(body.get("text") or "")).strip()
+            if not text:
+                raise Bad("没读到文本")
+            if len(text.encode("utf-8")) > MAX_BYTES:
+                raise Bad(f"文本过大（>{MAX_BYTES // 1024}KB）")
+        else:
+            form = await request.form_data()
+            f = form.get("file")
+            if f is None:
+                raise Bad("没有 file 字段")
+            text = read_upload(f.name, await f.bytes())
     except Bad:
         raise
     except ValueError as e:

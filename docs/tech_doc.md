@@ -50,10 +50,13 @@ Last updated: 2026-12-05
 ### LLM 容灾链
 
 `common.MODEL_CHAIN` 是一个有序列表，`_run_chain` 逐个试，第一个成功的即返回。
-链首免费、付费在后兜底：`agnes-3.0-flash` → Groq 的 `gpt-oss-120b` / `gpt-oss-20b` /
-`qwen3.8-27b` → `gemini-3.5-flash` → `deepseek-v4-flash`。
+链首现在走 OpenCode Go 网关的两个模型：`glm-5.3-flash` → `qwen3.8-flash`
+（`https://opencode.ai/inference/go/openai/v1`，OpenAI 兼容，需 `x-opencode-session`
+路由头；Worker secret `OPENCODE_API_KEY` / 离线 `.env` 的 `opencode_apiKey`）。
+其后是原来的免费优先 / 付费兜底链：`agnes-3.0-flash` → Groq 的 `gpt-oss-120b` /
+`gpt-oss-20b` / `qwen3.8-27b` → `gemini-3.5-flash` → `deepseek-v4-flash`。
 `active_chain` 还会把不在开放时段的 DeepSeek 剔掉（峰段按北京时间，显式 UTC+8）。
-chat（带工具的主 agent）只走 `CHAT_ENDPOINTS = {gemini, agnes, groq, deepseek}`，
+chat（带工具的主 agent）走 `CHAT_ENDPOINTS = {opencode, gemini, agnes, kilo, cohere, requesty, openrouter, groq, deepseek}`，
 由 `_run_chain` 的 `allow_endpoints` 过滤。
 
 几个免费端点实测出来的坑：
@@ -379,8 +382,7 @@ Chat 是主 Agent loop：system prompt 里只有工具说明，**所有事实都
 保留最近 6 轮原文 + 一条摘要，摘要以 `user` 身份注入（system prompt 保持单一
 事实源，与 Claude Code / Codex 一致）。
 
-阈值 **128k** = 链首三个模型（`agnes-3.0-flash` 262k / `ling-3.1-flash` 262k /
-`nemotron-3-ultra 1M`）context window 平均值 507k 的 25%。
+阈值 **128k**：对当前链上模型都留了余量，也给一次大工具返回留空间。
 
 - **`auto_compact` 不注册进 `TOOLS`。** 压缩若是模型可选行为，模型不调就不压，
   阈值形同虚设。它是代码行为。

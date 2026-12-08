@@ -1,10 +1,16 @@
 # Argus — Session Handoff
 
-Last updated: 2026-12-05
+Last updated: 2026-12-07
 
 ## 0. 一句话
 
 Argus 是面向算法 / 数据分析 / 商业分析 / AI 开发岗位的 AI 求职陪跑 SaaS（20 / 49 元买断、用到上岸，目标 ≤100 用户）。本轮主要完成了**离线岗位池**的采集、抽样、JD 补齐、分类、enrich 和文档收口。
+
+## 0.1 2026-12-07 最新进展
+
+- **Career 一键生成**：`POST /api/careers/generate`（SSE）按用户意向从共享池聚类 + 逐个 Career 抽能力，落该用户 `careers.json`；Career 页软引导 + 进度条（已用时/预估），不再让用户跑脚本。逻辑收敛在 `backend/careers_build.py`，离线脚本共用。
+- **模型链**：`MODEL_CHAIN` 链首切到 OpenCode Go 网关的 `glm-5.3-flash` → `qwen3.8-flash`（OpenAI 兼容 + `x-opencode-session` 头），原链保留兜底。`parse_resume` / `critique` / 起标题的 pin 未动。
+- **部署前置**：Worker secret 需 `OPENCODE_API_KEY`；离线 `.env` 已有 `opencode_apiKey`。
 
 ## 1. 产品方向（已定，见 `product.md`）
 
@@ -115,14 +121,14 @@ python3 scripts/market/enrich_market.py
 3. **方向配额**来自样本计数，不是外部市场锚点；规模偏中小（小 110 / 中 87 / 大 39）。
 4. **公司类型是启发式**，不是工商登记；Amazon/AWS、华为已归并，其余未全量 canonical。
 5. **BOSS 依赖登录态**，有反爬/ToS 风险；正式产品需评估替代/付费数据。
-6. **尚未接入 Worker/共享池**：目前只有离线产物和文档，`tech_doc.md` 里的共享池仍是方向。
+6. **Worker/共享池**：Jobs 已用共享池；Career 生成已进 Worker（`/api/careers/generate`）。仍需线上冒烟。
 
 ## 9. 下一步建议（按优先级）
 
 1. 补稀疏方向：MLE / DS / 语音 / 自驾，增加关键词和城市（武汉、南京、西安、苏州、广州）。
 2. LLM 复核 59 条 `needs_review`，校正少量跨方向。
 3. 引入外部锚点/权重，按市场分布重采，修规模偏中小。
-4. 把共享岗位池接入 Worker（`product.md` / `tech_doc.md` 的方向）。
+4. 线上冒烟 Career 生成与模型链（`/api/careers/generate`、`OPENCODE_API_KEY`）。
 5. 对外企/国企格子，按需补定向官网/ATS 适配器。
 
 ## 10. 不要做的事

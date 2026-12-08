@@ -73,8 +73,8 @@
         <form class="composer" id="composer">
           <p class="composer__chip" id="chip" hidden></p>
           <div class="composer__row">
-            <input type="file" id="file" accept=".txt,.md,text/plain,text/markdown" hidden>
-            <button class="icon-btn" id="attach" type="button" aria-label="上传 txt 或 md">
+            <input type="file" id="file" accept=".txt,.md,.pdf,text/plain,text/markdown,application/pdf" hidden>
+            <button class="icon-btn" id="attach" type="button" aria-label="上传简历（PDF / txt / md）">
               <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"
                       stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -153,7 +153,7 @@
       </header>
       <div class="career-list" id="career-list">
         <div class="placeholder">
-          <p class="placeholder__note">还没跑过 S1，去项目根跑一次 build_careers.py</p>
+          <p class="placeholder__note">加载中…</p>
         </div>
       </div>
     </section>

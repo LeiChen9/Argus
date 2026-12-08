@@ -466,7 +466,10 @@ button { font: inherit; color: inherit; }
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 13px 15px;
+  /* 和单行 .bubble 同高：10+10 padding + 1.4 行高；并贴合内容，别把 1fr 整列拉满 */
+  padding: 10px 14px;
+  min-height: calc(1.4em + 20px);
+  justify-self: start;
 }
 
 .typing i {
@@ -649,6 +652,136 @@ button { font: inherit; color: inherit; }
 .jobs-guide__body p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ink-2); }
 .jobs-guide__chev { flex: 0 0 auto; color: var(--ink-3); font-size: 20px; line-height: 1; }
 .jobs-guide__note { margin: 10px 2px 0; font-size: 12px; line-height: 1.55; color: var(--ink-3); }
+
+/* Career 生成进度：归类 + 逐个提能力，带已用时的进度条 */
+.career-build {
+  max-width: 560px;
+  margin: 4px auto 0;
+  padding: 22px 18px;
+  border: 0.5px solid var(--hairline);
+  border-radius: 14px;
+  background: var(--card);
+}
+.career-build__title { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
+.career-build__sub { margin: 6px 0 16px; font-size: 13px; line-height: 1.5; color: var(--ink-2); }
+.career-build__track { height: 6px; border-radius: 999px; background: var(--bubble-in); overflow: hidden; }
+.career-build__fill { display: block; width: 0; height: 100%; border-radius: 999px; background: var(--accent); transition: width .4s var(--soft); }
+.career-build__status { margin: 10px 0 0; font-size: 12px; line-height: 1.5; color: var(--ink-3); }
+
+/* Career 重新生成入口 */
+.career-regen__wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 12px;
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border: 0.5px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--card);
+}
+.career-regen__note { margin: 0; font-size: 12px; line-height: 1.5; color: var(--ink-3); }
+.career-regen {
+  flex: 0 0 auto;
+  padding: 7px 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.career-regen:active { opacity: .85; }
+
+/* ── Chat 里的「AI 建议」卡 ── */
+.suggest {
+  margin: 8px 0 0;
+  padding: 14px 16px;
+  border: 0.5px solid var(--hairline);
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+}
+.suggest__head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.suggest__badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--glow);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+}
+.suggest__label { font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.suggest__ctx { margin: 0 0 10px; font-size: 13px; line-height: 1.5; color: var(--ink); }
+.suggest__field { margin-top: 10px; padding-left: 10px; border-left: 3px solid var(--accent); }
+.suggest__fieldlabel { display: block; margin-bottom: 4px; font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.suggest__proj { font-weight: 400; color: var(--ink-3); }
+.suggest__beforerow { margin-top: 8px; }
+.suggest__beforerow b { display: block; margin-bottom: 2px; font-size: 12px; color: var(--ink-2); }
+.suggest__input {
+  width: 100%;
+  min-height: 88px;
+  padding: 12px 14px;
+  border: 0.5px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.6;
+  resize: vertical;
+}
+.suggest__input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--glow); }
+.suggest__before { margin: 8px 0 0; }
+.suggest__before summary { font-size: 12px; color: var(--ink-3); cursor: pointer; }
+.suggest__beforetext {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border-left: 2px solid var(--hairline);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-2);
+  white-space: pre-wrap;
+}
+.suggest__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.suggest__apply {
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.suggest__apply:active { opacity: .85; }
+.suggest__apply:disabled { opacity: .5; }
+.suggest__ghost {
+  padding: 8px 14px;
+  border: 0.5px solid var(--hairline);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.suggest__note { margin: 8px 0 0; font-size: 12px; line-height: 1.5; color: var(--c-danger, #b4533a); }
+.suggest__done { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: 13px; color: var(--ink-2); }
+.suggest.is-done .suggest__input { opacity: .7; }
+
+/* 从建议卡「在简历里定位」跳到对应段落后闪一下 */
+.redit__work.is-focus, [data-sect].is-focus { animation: argusFocus 2s var(--soft); }
+@keyframes argusFocus {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(139, 111, 71, 0); }
+  25%      { box-shadow: 0 0 0 4px var(--glow); }
+}
 
 /* 求职意向选择器 */
 .intent { padding: 14px 16px; border-top: 0.5px solid var(--hairline); }

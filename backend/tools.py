@@ -195,12 +195,102 @@ async def critique_resume(career_id: str) -> dict:
             "历次筛选次数": len(review.get("history", []))}
 
 
+# ── 简历修改建议 ─────────────────────────────────────────────────────────
+# 用户要改/翻译/润色某段时，AI 不直接写简历，而是产出一张建议卡；用户在卡片里
+# 改好、点「用到简历」才走 /api/resumes/{id}/edits 落盘。这里只负责把 path 解析成
+# 「公司/职位/项目/字段 + 原文」，让卡片能带着上下文展示，避免甩一个裸文本。
+
+_LABELS = {
+    "company": "公司", "role": "职位",
+    "start_date": "开始时间", "end_date": "结束时间",
+    "name": "项目名", "description": "项目描述",
+    "university": "学校", "degree": "学历", "major": "专业",
+}
+
+
+def _resolve(doc, path: str):
+    node = doc
+    for t in [x for x in path.split("/") if x]:
+        node = node[int(t)] if isinstance(node, list) else node[t]
+    return node
+
+
+def _context(saved: dict, path: str):
+    resume = saved["resume"]
+    tokens = [x for x in path.split("/") if x]
+    if not tokens:
+        raise ValueError("path 为空")
+    head = tokens[0]
+    ctx: dict = {}
+    if head == "work_history":
+        if len(tokens) < 3:
+            raise ValueError("path 要指到具体字段，比如 /work_history/0/role")
+        w = resume["work_history"][int(tokens[1])]
+        ctx = {"company": w.get("company", ""), "role": w.get("role", ""),
+               "dates": "–".join(x for x in (w.get("start_date"), w.get("end_date")) if x)}
+        group = f"/work_history/{tokens[1]}"
+        if tokens[2] == "projects":
+            if len(tokens) < 5:
+                raise ValueError("项目字段要指到 name/description")
+            p = w.get("projects", [])[int(tokens[3])]
+            ctx["project"] = p.get("name", "")
+            label = _LABELS.get(tokens[4], "项目")
+        else:
+            label = _LABELS.get(tokens[2], "工作经历")
+    elif head == "skills":
+        label = "技能"
+        ctx = {"section": "技能"}
+        group = "skills"
+    elif head == "education":
+        if len(tokens) < 3:
+            raise ValueError("education 要指到具体字段")
+        e = resume["education"][int(tokens[1])]
+        ctx = {"school": e.get("university", ""), "degree": e.get("degree", ""),
+               "major": e.get("major", "")}
+        label = _LABELS.get(tokens[2], "教育")
+        group = f"/education/{tokens[1]}"
+    else:
+        raise ValueError(f"不支持改 {head}")
+    return label, ctx, group
+
+
+@tool
+def propose_resume_edit(career_id: str, path: str, value: str) -> dict:
+    """给简历某一处生成「建议卡」：不落盘，用户确认后才写入。
+
+    path 是 JSON Pointer（如 /work_history/0/projects/1/description）；value 是改好的新文本。
+    """
+    value = (value or "").strip()
+    if not value:
+        raise ValueError("value 为空")
+    saved = load_file(resume_file(career_id))
+    if not saved:
+        raise FileNotFoundError(f"{career_id} 还没有简历，先调 start_resume")
+    before = _resolve(saved["resume"], path)
+    if not isinstance(before, str):
+        raise ValueError(f"{path} 不是文本字段，不能这样改")
+    label, ctx, group = _context(saved, path)
+    return {
+        "status": "ok",
+        "note": "建议卡已生成，用户会在卡片里确认。回复只说改的是哪一段、为什么，不要把整段文本再贴一遍。同一段经历的多个字段可以分多次调用，前端会合并成一张卡。",
+        "suggestion": {
+            "career_id": career_id,
+            "career_name": saved.get("career_name", ""),
+            "path": path,
+            "group": group,
+            "label": label,
+            "context": ctx,
+            "before": before,
+            "after": value,
+        },
+    }
+
+
 # ── 上下文压缩 ───────────────────────────────────────────────────────────
 
-# 上下文按 token 阈值压缩，不再按轮数截断。128k = 链首三个模型
-# （agnes-3.0-flash 262k / ling-3.1-flash 262k / nemotron-3-ultra 1M）
-# context window 平均值 507k 的 25%，留足余量给一次大工具返回（read_careers
-# 约 5.4k、read_job_gap 最大约 7.1k）。压缩只动本进程内存，不落盘。
+# 上下文按 token 阈值压缩，不再按轮数截断。128k 对当前链上模型都留了余量，
+# 也给一次大工具返回（read_careers 约 5.4k、read_job_gap 最大约 7.1k）留空间。
+# 压缩只动本进程内存，不落盘。
 COMPACT_THRESHOLD = 128_000
 COMPACT_KEEP_TURNS = 6  # 压缩时保留最近 6 轮原文（12 条）
 

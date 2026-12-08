@@ -87,8 +87,9 @@ S4 不再调 LLM：简历是用户的文件，不是 AI 的产物。AI 在简历
 **S1 分两步跑。** ① `build_careers.py` 只切边界，输出里 `capabilities` 字段整个
 不存在；② 能力由 `extract_capabilities.py` 另跑一次、逐个 Career 补齐，读的是
 **磁盘上当前的边界**。边界因此可以先按人读的判断手改，再抽能力，不必为了补能力
-而接受一次边界漂移。② 尚未实现，所以现在 `data/careers.json` 的 `capabilities`
-是空的——页面上「能力要求 0 条」是预期的，不是坏了。
+而接受一次边界漂移。② 的离线版 `extract_capabilities.py` 已实现；Worker 的
+`/api/careers/generate` 把两步一次跑完（共用 `backend/careers_build.py`），
+用户触发一次即得到带能力清单的 Career。
 
 ### S2 / S3 是回环
 
@@ -191,10 +192,9 @@ persona 是用户**自己上传的、他觉得做得好的项目集合**。它�
 
 ## 7. 产品方向对流程的影响（2026-12-05，2026-12-07 更新）
 
-Jobs 已切到「共享岗位池 + 个人意向过滤」（`_shared/market_jobs.jsonl` → `/api/jobs`，按方向 + 城市精确匹配）；Career 仍是每用户 `build_careers.py`，迁移另开切片。
+Jobs 已切到「共享岗位池 + 个人意向过滤」（`_shared/market_jobs.jsonl` → `/api/jobs`，按方向 + 城市精确匹配）；Career 生成已进 Worker（`/api/careers/generate`）。
 
-- **S1 供给**：Career 从「按账号各自生成」逐步转为「共享岗位池 + 个人意向过滤」。
-  现状：Jobs 已用共享池，Career 仍每用户生成。
+- **S1 供给**：Jobs 已用共享池；Career 生成已进 Worker（按意向过滤共享池后聚类 + 抽能力），离线脚本共用同一份逻辑。
 - **人群扩展**：从数分 / 商分扩展到算法 / 分析 / AI 开发；`MAX_CAREERS=3` 可能要随方向重估。
 - **S6**：反馈闭环继续暂缓，等真实付费用户跑出数据再做。
 - **详见** [`product.md`](product.md)。

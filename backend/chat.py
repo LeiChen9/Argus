@@ -24,6 +24,7 @@ from utils import load_file
 from tools import (
     auto_compact, read_persona, read_careers,
     start_resume, read_resume, critique_resume, analyze_jd, propose_resume_edit,
+    recent_applications, read_application, update_application,
 )
 from resume import (
     DIRECTIVE,
@@ -51,7 +52,9 @@ read_resume(career_id) 读 data/resumes 下他自己改过的那份简历。没�
 
 **简历**：用户想为某个职能准备简历时（不管是他说「我想投经营分析」还是「帮我改改简历」），
 你自己判断该针对哪个职能，调 start_resume 开始跟他聊——不要问用户要点哪个按钮。
-用户要改/翻译/润色简历某段时，调 propose_resume_edit（path + 新文本）生成建议卡，用户在卡片里改好点「用到简历」才落盘——你不能直接改他的文件。回复只说改的是哪一段、为什么，不要把整段文本再贴一遍。"""
+用户要改/翻译/润色简历某段时，调 propose_resume_edit（path + 新文本）生成建议卡，用户在卡片里改好点「用到简历」才落盘——你不能直接改他的文件。回复只说改的是哪一段、为什么，不要把整段文本再贴一遍。
+
+**投递**：用户贴 JD 时照常调 analyze_jd，它会顺手记下这笔投递。用户说「约面了 / 一面 / 二面 / 挂了 / 拿到 offer」时，先用 recent_applications 认出是哪个岗位（说不清就把最近几条列给他挑；消息里带了投递记录 id 就直接 read_application 读它），要 JD 全文再 read_application，然后用 update_application 记下状态，并针对这份 JD 给面试准备。状态只是记账，不要追问他「投了几家」这类他答不上来的事。用户消息里如果带了 `<attached_jd>…</attached_jd>`，那是他随这条消息上传的 JD 截图整理后的原文——直接把它作为 analyze_jd 的 jd 参数去分析，绝不要再让他贴一遍。"""
 
 
 async def _current_resume(sid: str) -> dict | None:
@@ -163,6 +166,36 @@ TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "recent_applications",
+            "description": "列出用户最近的投递记录（贴过哪些 JD、当时用的哪份简历、现在什么状态）。用户问投过什么、或说约了面试但没贴 JD 时，先看这个找到对应岗位。",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_application",
+            "description": "读一条投递记录的全文：JD、当时选中的简历、开场白、状态与轮次。准备面试前要拿 JD 原文时用。",
+            "parameters": {"type": "object", "properties": {
+                "record_id": {"type": "string", "description": "记录 id，来自 recent_applications"},
+            }, "required": ["record_id"]},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "update_application",
+            "description": "更新一条投递记录的状态。用户说「约面了 / 一面 / 二面 / 拿到 offer / 挂了」时调它。status 用 greeting / interview / offer / rejected，round 是第几面（可空）。",
+            "parameters": {"type": "object", "properties": {
+                "record_id": {"type": "string"},
+                "status": {"type": "string"},
+                "round": {"type": "integer", "description": "第几面，可空"},
+            }, "required": ["record_id", "status"]},
+        },
+    },
 ]
 
 READERS = {
@@ -176,6 +209,12 @@ RESUME_TOOLS = {
     "read_resume": read_resume,
     "critique_resume": critique_resume,
     "propose_resume_edit": propose_resume_edit,
+}
+
+APPLICATION_TOOLS = {
+    "recent_applications": recent_applications,
+    "read_application": read_application,
+    "update_application": update_application,
 }
 
 # 起标题是一类典型的 subagent 调用：不带工具、输入短、只要一行结果。groq 的
@@ -207,7 +246,7 @@ def _awaitable(v) -> bool:
 
 async def _execute_tool(sid: str, name: str, args: dict) -> tuple[dict, list[dict] | None]:
     """工具分发。reader 有同步有异步（LLM 调用那几个）——awaitable 才 await。"""
-    fn = READERS.get(name) or RESUME_TOOLS.get(name)
+    fn = READERS.get(name) or RESUME_TOOLS.get(name) or APPLICATION_TOOLS.get(name)
     if fn is None:
         return {"status": "error", "detail": f"没有 {name} 这个工具"}, None
     result = fn(**args)
@@ -220,12 +259,18 @@ async def _execute_tool(sid: str, name: str, args: dict) -> tuple[dict, list[dic
     return result, None
 
 
-async def answer(sid: str, message: str, on_delta=None, on_reset=None) -> dict:
+async def answer(sid: str, message: str, attachment: str = "", on_delta=None, on_reset=None) -> dict:
+    # attachment = 用户随这一条消息一起上传的 JD（截图 OCR 整理后）。它只喂给本轮模型，
+    # 用 <attached_jd> 包起来，让 agent 直接拿它办事、别再反问用户要 JD；
+    # 历史里只存用户原话（message），不把几千字的 JD 塞进气泡。
+    model_text = message
+    if attachment:
+        model_text = f"{message}\n\n<attached_jd>\n{attachment}\n</attached_jd>"
     async with _session_lock(sid):
-        return await _answer(sid, message, on_delta=on_delta, on_reset=on_reset)
+        return await _answer(sid, message, model_text, on_delta=on_delta, on_reset=on_reset)
 
 
-async def _answer(sid: str, message: str, on_delta=None, on_reset=None) -> dict:
+async def _answer(sid: str, message: str, model_text: str, on_delta=None, on_reset=None) -> dict:
     """一轮对话：agent loop（≤4 步工具）→ 落会话 → 拼响应。
 
     on_delta 非空走流式传输。与原 chat.py::chat_stream 的口径一致：**先落会话
@@ -233,7 +278,7 @@ async def _answer(sid: str, message: str, on_delta=None, on_reset=None) -> dict:
     """
     cards = None
     suggestions = []
-    messages = await _messages(sid, message)
+    messages = await _messages(sid, model_text)
     msg = None
     # max_tokens=4096：SYSTEM_PROMPT 要求简短，但 1024 实测会把正常回答切断
     # （用户线上撞到过）。ramble 风险靠 pinned + sticky 控制，不靠饿着模型。

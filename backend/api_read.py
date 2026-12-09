@@ -8,6 +8,7 @@
 
 from workers import Response
 
+import applications
 import json
 import jobs
 import persona
@@ -20,6 +21,11 @@ def _json(payload, status: int = 200):
 
 def jobs_list():
     return _json(jobs.market_cards())
+
+
+def applications_list():
+    """Jobs 页「我的投递」：最近贴过的 JD 摘要（新在前），只读。"""
+    return _json(applications.recent(limit=50))
 
 
 def careers_list():

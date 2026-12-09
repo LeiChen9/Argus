@@ -76,8 +76,8 @@ common.bind_usage_flush(_merge_usage)
 
 PROBE_KEY = "_internal/probe.json"
 
-# 每个用户命名空间下的三个单文件 + resumes/ 前缀下的全部简历。合计 <300KB。
-STORE_KEYS = ("careers.json", "boss_jobs.json", "persona.json")
+# 每个用户命名空间下的单文件 + resumes/ 前缀下的全部简历。applications 有上限，合计 <300KB。
+STORE_KEYS = ("careers.json", "boss_jobs.json", "persona.json", "applications.json")
 RESUME_PREFIX = "resumes/"
 
 # 这几个 chat 端点只读会话对象（chat_sessions/），不碰任何数据文件——_refresh
@@ -166,7 +166,10 @@ class Default(WorkerEntrypoint):
         # not_found_handling=single-page-application 回 index.html。不加这道，
         # 未登录时它们会先撞上下面的 401，SPA 回退永远轮不到。
         if not path.startswith("/api/"):
-            return await self.env.ASSETS.fetch(request)
+            # 静态文件由 CDN 直接返回、不进这里；走到这里多是 SPA 回退（index.html）。
+            # 给 HTML 打 no-store 保证部署即生效；其余（万一）原样放行，保留 vendor 长缓存。
+            resp = await self.env.ASSETS.fetch(request)
+            return _no_store(resp) if "text/html" in (resp.headers.get("content-type") or "") else resp
         if path in ("/api/auth/login", "/api/auth/register"):
             # 这三个端点的 Bad 要在这里接住：它们排在业务路由那套 try 之外，
             # 漏掉的话「密码不对」会变成 500（1101），而不是用户该看的 401。
@@ -209,6 +212,13 @@ class Default(WorkerEntrypoint):
                     return _no_store(await api_write.persona_targets(request))
                 except api_write.Bad as e:
                     return _no_store(Response.json({"detail": e.detail}, status=e.status))
+            if path == "/api/jd/ingest":
+                if request.method != "POST":
+                    return _no_store(Response.json({"detail": "只收 POST"}, status=405))
+                try:
+                    return _no_store(await api_write.jd_screens(request))
+                except api_write.Bad as e:
+                    return _no_store(Response.json({"detail": e.detail}, status=e.status))
             if path.startswith("/api/resumes/") and path.endswith("/edits"):
                 cid = path[len("/api/resumes/"):-len("/edits")]
                 try:
@@ -218,6 +228,8 @@ class Default(WorkerEntrypoint):
             if path == "/api/jobs":
                 await self._refresh_market()
                 return _no_store(api_read.jobs_list())
+            if path == "/api/applications":
+                return _no_store(api_read.applications_list())
             if path == "/api/careers/generate":
                 if request.method != "POST":
                     return _no_store(Response.json({"detail": "只收 POST"}, status=405))

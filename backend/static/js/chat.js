@@ -1,5 +1,6 @@
 import { jobCards } from "./cards.js";
 import { resumeCard, suggestionCard } from "./resume.js";
+import { go } from "./nav.js";
 import { api, readJson } from "./api.js";
 
 // 当前会话 id 存 localStorage。列表不从这里来——列表是 R2 上真实存在的
@@ -506,7 +507,7 @@ const readStream = async (res, pending) => {
 
 // 发一轮。抽成函数是因为「改完重发」要复用同一条路径——两条路径各自维护
 // busy/awaiting 的话，迟早会漏掉一处状态。
-const sendMessage = async (message) => {
+const sendMessage = async (message, attachment = "") => {
   if (busy) return;
   const gen = ++roundGen;
   const recover = ++recoverGen;   // 打败之前任何一轮残留的 recoverReply
@@ -524,7 +525,7 @@ const sendMessage = async (message) => {
       method: "POST",
       signal: controller.signal,
       headers: { "Content-Type": "application/json", "X-Session-Id": sid },
-      body: JSON.stringify({ message }),
+      body: JSON.stringify(attachment ? { message, attachment } : { message }),
     });
     if (!res.ok) throw new Error((await readJson(res)).detail || res.status);
     const data = await readStream(res, pending);
@@ -560,26 +561,73 @@ const sendMessage = async (message) => {
   }
 };
 
+// 多张 JD 截图 → 客户端 OCR → 后端清洗合并/落库。返回 ingest 结果（含整理后的 jd）。
+// 只负责识别与合并；怎么呈现由调用方决定（有文字就并进同一轮，没文字就给确认）。
+const ocrIngest = async (files) => {
+  const status = show(row("them", "准备识别…"));
+  const bubble = status.querySelector(".bubble");
+  try {
+    const { imagesToText } = await import("./ocrimage.js");
+    const texts = await imagesToText(files, (i, n) => {
+      bubble.textContent = `识别截图 ${Math.min(i + 1, n)}/${n}…`;
+    });
+    bubble.textContent = "正在合并这几张…";
+    const res = await api("/api/jd/ingest", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ texts }),
+    });
+    const data = await readJson(res);
+    if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+    return data;
+  } finally {
+    status.remove();
+  }
+};
+
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (busy) { stop(); return; }   // 方块状态下这颗按钮是「停止」，不是「发送」
 
-  const picked = file.files[0];
+  const picked = [...file.files];
   const message = input.value.trim();
-  // 有文件时：走简历上传解析，无视输入框文字
-  if (picked) {
-    show(row("me", `上传简历：${picked.name}`));
+  // 图片 = JD 截图，一次可以多张
+  const images = picked.filter((f) => f.type.startsWith("image/"));
+  if (images.length) {
+    file.value = "";
+    chip.hidden = true;
+    input.value = "";
+    fit();
+    try {
+      const data = await ocrIngest(images);
+      if (message) {
+        // 图片 + 文字 = 一次提交：整理后的 JD 作为附件随这句话交给 agent，
+        // 直接据此分析，不再单发一条没有 JD 的消息、也不再重复反问。
+        await sendMessage(message, data.jd);
+      } else {
+        const note = data.coverage ? `（${data.coverage}）` : "";
+        show(row("them", `收到 ${data.images} 张，拼成约 ${data.chars} 字的 JD，已记到 Jobs · 我的投递。${note}`));
+      }
+    } catch (err) {
+      show(row("them", `JD 整理失败：${err.message || err}`));
+    }
+    return;
+  }
+  // 其余文件 = 简历：走简历上传解析，无视输入框文字
+  const pickedFile = picked[0];
+  if (pickedFile) {
+    show(row("me", `上传简历：${pickedFile.name}`));
     file.value = "";
     chip.hidden = true;
     const pending = showTyping();
     try {
-      const isPdf = picked.type === "application/pdf" || /\.pdf$/i.test(picked.name);
+      const isPdf = pickedFile.type === "application/pdf" || /\.pdf$/i.test(pickedFile.name);
       let res = null;
       if (isPdf) {
         const { extractPdfText } = await import("./pdftext.js");
         let text = "";
         try {
-          text = await extractPdfText(picked);
+          text = await extractPdfText(pickedFile);
         } catch {
           text = "";
         }
@@ -589,12 +637,12 @@ form.addEventListener("submit", async (event) => {
           res = await api("/api/persona/init", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ text, filename: picked.name }),
+            body: JSON.stringify({ text, filename: pickedFile.name }),
           });
         }
       } else {
         const body = new FormData();
-        body.append("file", picked);
+        body.append("file", pickedFile);
         res = await api("/api/persona/init", { method: "POST", body });
       }
       if (res) {
@@ -630,9 +678,9 @@ form.addEventListener("submit", async (event) => {
 attach.addEventListener("click", () => file.click());
 
 file.addEventListener("change", () => {
-  const picked = file.files[0];
-  chip.textContent = picked ? `待解析：${picked.name}` : "";
-  chip.hidden = !picked;
+  const picked = [...file.files];
+  chip.textContent = !picked.length ? "" : picked.length > 1 ? `待处理：${picked.length} 个文件` : `待处理：${picked[0].name}`;
+  chip.hidden = !picked.length;
 });
 
 // 进站初始化：拉会话列表，再把当前 sid 的历史重建成气泡。由 app.js 在登录态
@@ -652,4 +700,15 @@ export const initChat = () => {
       if (Object.keys(data).length === 0) show(row("them", NO_RESUME_GREETING));
     })
     .catch(() => {});
+};
+
+// 从别的页面（Jobs 的「我的投递」）带一句预填文本回 Chat。不自动发送——
+// 用户按发送才真正发起，浏览记录不产生请求。
+export const draft = (text) => {
+  initChat();
+  go("chat");
+  input.value = text;
+  fit();
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
 };

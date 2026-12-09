@@ -41,7 +41,9 @@ def _sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
-async def _message(request) -> str:
+async def _payload(request) -> tuple[str, str]:
+    """解 body：返回 (用户输入, 可选附件文本)。附件是 JD 截图 OCR 整理后的原文，
+    由前端随同一次提交传来；只喂给本轮模型，不写进用户气泡。"""
     try:
         body = await request.json()
         if not isinstance(body, dict):
@@ -51,7 +53,8 @@ async def _message(request) -> str:
     msg = (body.get("message") or "").strip()
     if not msg:
         raise Bad("消息为空")
-    return msg
+    att = (body.get("attachment") or "").strip()
+    return msg, att
 
 
 async def _target_sid(request) -> str:
@@ -71,9 +74,9 @@ async def _target_sid(request) -> str:
 
 async def chat(request) -> Response:
     sid = _sid(request)
-    message = await _message(request)
+    message, attachment = await _payload(request)
     try:
-        payload = await answer(sid, message)
+        payload = await answer(sid, message, attachment=attachment)
         # 带上链上各次尝试的耗时与结果：线上排障全靠它（wrangler tail 本地连不上，
         # 走代理连上也很笨）。命中的模型在 _finish 的响应里（model 字段）。
         # 前端忽略多余字段。
@@ -89,7 +92,7 @@ async def chat(request) -> Response:
 
 async def chat_stream(request) -> Response:
     sid = _sid(request)
-    message = await _message(request)
+    message, attachment = await _payload(request)
     ts = js.TransformStream.new()
     writer = ts.writable.getWriter()
     # 先返回响应，内容边算边流。客户端断开时 writer.write 会抛，由 finally 收尾。
@@ -130,7 +133,7 @@ async def chat_stream(request) -> Response:
 
         send_task = asyncio.create_task(sender())
         try:
-            await q.put(("reply", await answer(sid, message, on_delta=on_delta, on_reset=on_reset)))
+            await q.put(("reply", await answer(sid, message, attachment=attachment, on_delta=on_delta, on_reset=on_reset)))
         except Exception:
             # 内部错误（含整条链失败）不给用户看细节，链上有 last_trace 可查。
             await q.put(("error", {"detail": "暂时连不上模型，过会儿再试"}))

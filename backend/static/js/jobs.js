@@ -1,10 +1,13 @@
 /* Jobs 页：共享岗位池按求职意向过滤后的卡片；没意向时先给意向选择器。 */
 
 import { jobCard } from "./cards.js";
+import { draft } from "./chat.js";
 import { api, apiJson, errNote, readJson } from "./api.js";
 
 const meta = document.getElementById("jobs-meta");
 const grid = document.getElementById("jobs-grid");
+const seg = document.getElementById("jobs-seg");
+const mine = document.getElementById("jobs-mine");
 
 // 与 market 池的分类法对齐：方向名必须逐字相同，过滤才命中。
 const DIRECTIONS = {
@@ -113,7 +116,26 @@ const emptyState = (persona, total) => {
   return box;
 };
 
-export const loadJobs = async () => {
+// ── 顶部模式切换：岗位池 / 我的投递 ──
+let mode = "pool";
+const MODES = [["pool", "岗位池"], ["mine", "我的投递"]];
+
+const renderSeg = () => {
+  seg.replaceChildren(...MODES.map(([m, label]) => {
+    const b = mk("button", "intent__chip", label);
+    b.type = "button";
+    b.classList.toggle("is-on", mode === m);
+    b.setAttribute("aria-pressed", String(mode === m));
+    b.addEventListener("click", () => {
+      if (mode === m) return;
+      mode = m;
+      loadJobs();
+    });
+    return b;
+  }));
+};
+
+const loadPool = async () => {
   try {
     const { updated_at, total, jobs } = await readJson(await api("/api/jobs"));
     const list = Array.isArray(jobs) ? jobs : [];
@@ -130,4 +152,52 @@ export const loadJobs = async () => {
     meta.textContent = "";
     grid.replaceChildren(errNote(e, "取岗位"));
   }
+};
+
+// ── 我的投递：只读列表，点一条回 Chat 接着聊 ──
+// 这里是脚手架，不做催办：不挂红点、不做进度条，状态靠聊天里「约面了」自动更新。
+const STATUS = { greeting: "打招呼", interview: "约面", offer: "Offer", rejected: "未过" };
+
+const continueInChat = (a) => {
+  const label = [a.company, a.title].filter(Boolean).join(" ");
+  draft(label ? `帮我准备「${label}」的面试（投递记录 ${a.id}）`
+               : `帮我看看最近的投递，准备面试（记录 ${a.id}）`);
+};
+
+const appRow = (a) => {
+  const b = mk("button", "rrow");
+  b.type = "button";
+  const head = mk("div", "rrow__head");
+  head.append(mk("span", "rrow__name",
+    [a.company, a.title].filter(Boolean).join(" · ") || `投递于 ${a.created_at || ""}`));
+  head.append(mk("span", "rrow__at", STATUS[a.status] || a.status || ""));
+  b.append(head);
+  const bits = [a.resume ? `简历：${a.resume}` : "", a.round ? `第 ${a.round} 面` : "", a.updated_at]
+    .filter(Boolean);
+  if (bits.length) b.append(mk("p", "rrow__sub", bits.join(" · ")));
+  b.addEventListener("click", () => continueInChat(a));
+  return b;
+};
+
+const loadMine = async () => {
+  meta.textContent = "";
+  try {
+    const { applications } = await apiJson("/api/applications");
+    const rows = Array.isArray(applications) ? applications : [];
+    if (!rows.length) {
+      mine.replaceChildren(mk("p", "placeholder__note", "还没有投递记录。在 Chat 里贴一份 JD 就会自动记在这里。"));
+      return;
+    }
+    mine.replaceChildren(...rows.map(appRow));
+  } catch (e) {
+    mine.replaceChildren(errNote(e, "取投递"));
+  }
+};
+
+export const loadJobs = async () => {
+  renderSeg();
+  grid.hidden = mode !== "pool";
+  mine.hidden = mode !== "mine";
+  if (mode === "mine") return loadMine();
+  return loadPool();
 };

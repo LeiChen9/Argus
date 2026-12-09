@@ -21,6 +21,7 @@ job_gaps 已退役：read_job_gaps / read_job_gap / search_jobs（crawler 链路
 import json
 import logging
 
+import applications
 from common import call_llm_async, clean_llm_json, _input_tokens
 from persona import get_persona
 from resume import (
@@ -88,6 +89,8 @@ ANALYZE_JD_PROMPT = """
 <Output_Constraint>
 必须且仅输出合法 JSON 字符串，不得含 Markdown 代码块标记或任何前言后记。结构：
 {
+  "company": "string (JD 原文里出现的公司名；没有就填空字符串)",
+  "position": "string (JD 原文里出现的岗位名；没有就填空字符串)",
   "best_resume": "string (最合适的那份简历对应的职能名；一份都不合适就填空字符串)",
   "rationale": "string (为什么这份简历最合适，或为什么都不合适)",
   "openning": "string (在招聘平台上对对方打招呼的开场白，以“你好，我有多年互联网商业数据分析经验，擅长指标量化归因与精细化运营策略，对贵岗很感兴趣，期待与您沟通“为 base，根据岗位核心需求和自身优势进行个性化改写，字数控制在 50 字左右，表达专业，平视对方，避免热切，避免套话)"
@@ -124,7 +127,36 @@ async def analyze_jd(jd: str) -> dict:
         temperature=0.1,
         max_tokens=4096,
     )
-    return {"status": "ok", **clean_llm_json(msg["content"])}
+    result = {"status": "ok", **clean_llm_json(msg["content"])}
+    # 顺手记一笔：JD + 选中的简历 + 开场白。同一个 JD 重贴会归并到同一条。
+    # 记账失败不影响这次回答——记录是加成，不是前置条件。
+    try:
+        rec = await applications.record(
+            jd, resume=result.get("best_resume", ""), greeting=result.get("openning", ""),
+            company=(result.get("company") or "").strip(),
+            title=(result.get("position") or "").strip())
+        result["application"] = rec.get("application")
+    except Exception as e:
+        logger.warning("投递记录写失败：%s", e)
+    return result
+
+
+@tool
+def recent_applications() -> dict:
+    """列出用户最近的投递记录：贴过哪些 JD、当时用的哪份简历、现在什么状态。"""
+    return applications.recent()
+
+
+@tool
+def read_application(record_id: str) -> dict:
+    """读一条投递记录的全文（JD、当时选中的简历、开场白），准备面试时取 JD 用。"""
+    return applications.get(record_id)
+
+
+@tool
+async def update_application(record_id: str, status: str, round: int | None = None) -> dict:
+    """改进度。status 用 greeting / interview / offer / rejected，round 是第几面（可空）。"""
+    return await applications.set_status(record_id, status, round)
 
 
 # ── 简历三段 ───────────────────────────────────────────────────────────────

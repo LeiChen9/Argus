@@ -1063,6 +1063,7 @@ button { font: inherit; color: inherit; }
 .jobcard__meta:empty { display: none; }
 .jobcard__foot { margin: 2px 0 0; font-size: 11px; color: var(--ink-3); }
 
+.jobs__seg { padding: 0 18px 12px; }
 .jobs__grid {
   padding: 0 18px 40px;
   display: grid;

@@ -9,6 +9,7 @@
 from workers import Response
 
 import common
+import jd_ingest
 import resume
 from persona import init_persona_from_text, read_upload, save_targets, MAX_BYTES
 
@@ -97,3 +98,25 @@ async def resume_edits(career_id: str, request) -> Response:
     if not doc:
         return Response.json({"detail": f"{career_id} 还没有简历"}, status=404)
     return Response.json(doc)
+
+
+async def jd_screens(request) -> Response:
+    """POST /api/jd/ingest：多张 JD 截图的 OCR 文本 → 清洗合并 → 记一笔投递。"""
+    try:
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise ValueError
+    except Exception:
+        raise Bad("请求体不是合法 JSON")
+    texts = body.get("texts")
+    if not isinstance(texts, list) or not texts or any(not isinstance(t, str) for t in texts):
+        raise Bad("texts 必须是文本数组")
+    try:
+        return Response.json(await jd_ingest.ingest(texts))
+    except ValueError as e:
+        return Response.json({"detail": str(e)}, status=400)
+    except Exception as e:
+        print(f"[jd_ingest] error: {type(e).__name__}: {e}")
+        return Response.json({"detail": f"整理 JD 失败：{e}"}, status=502)
+    finally:
+        await common.flush_usage()

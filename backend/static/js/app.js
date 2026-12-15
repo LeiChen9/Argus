@@ -8,6 +8,7 @@ import { loadMe, onAuthChange } from "./me.js?v=20261126g";
 import { whenUnauthorized } from "./api.js";
 import { initChat } from "./chat.js";
 import { maybeShowIntro } from "./intro.js?v=20261126g";
+import { loadMainline } from "./mainline.js";
 
 initJobDetail();
 initResumeDetail();
@@ -53,6 +54,7 @@ const enter = (view) => {
   if (view === "jobs") loadJobs();
   if (view === "career") loadCareer();
   if (view === "me") loadMe();
+  if (view === "home") loadMainline(enter);
   // 详情页：路径里的 id 决定渲染谁。
   if (view === "job") openJob(routeId());
   if (view === "resumedit") openResume(routeId());

@@ -1,8 +1,8 @@
 """用户认证：注册 / 登录 / 登出，用户表落 R2 的 users.json。
 
-**密码按用户要求明文存**：最多 5 个自己人用的私有工具，不引入哈希/盐/JWT 这套
-东西——users.json 一眼可查，出问题也不用 debug。代价是 R2 里的密码可还原，
-所以这个 bucket 只能私有、users.json 绝不经任何 API 回吐。
+**密码用 pbkdf2 加盐哈希存**：users[name] 形如 `pbkdf2_sha256$迭代$盐$哈希`。
+老版明文条目在用户登录成功时惰性升级成哈希，无需重置任何人密码（见 _verify_pw）。
+R2 里存的密码不可还原——bucket 私有、users.json 绝不经任何 API 回吐。
 
 会话身份靠随机 token cookie（argus_user_v2=<token>）：登录时签发并写 R2，
 登出时删除；浏览器每次请求自动带上，一年后过期。
@@ -84,6 +84,49 @@ def valid_name(name: str) -> bool:
     return bool(_NAME_RE.match(name or ""))
 
 
+# pbkdf2 迭代数。60k 是在 Worker CPU 预算内取的折中，跑通后可用 /api/ping 实测再调。
+_ITERS = 60_000
+
+
+async def _pbkdf2_hex(pw: str, salt: bytes, iters: int) -> str:
+    """Web Crypto 的 PBKDF2，导 256-bit 派生密钥转 hex。
+
+    pyodide 的 hashlib 没有 pbkdf2_hmac（OpenSSL C 扩展没编进 workers 运行时），
+    纯 Python 迭代又会把 CPU 烧穿——所以走 crypto.subtle（Worker 自带、原生快）。
+    """
+    import js
+    from pyodide.ffi import to_js
+
+    subtle = js.crypto.subtle
+    enc = js.TextEncoder.new()
+    key = await subtle.importKey("raw", enc.encode(pw), "PBKDF2", False, to_js(["deriveBits"]))
+    params = js.Object.new()
+    params.name = "PBKDF2"
+    params.salt = to_js(salt)
+    params.iterations = iters
+    params.hash = "SHA-256"
+    buf = await subtle.deriveBits(params, key, 256)
+    return bytes(js.Uint8Array.new(buf).to_py()).hex()
+
+
+async def _hash_pw(pw: str) -> str:
+    salt = secrets.token_bytes(16)
+    dk_hex = await _pbkdf2_hex(pw, salt, _ITERS)
+    return f"pbkdf2_sha256${_ITERS}${salt.hex()}${dk_hex}"
+
+
+async def _verify_pw(pw: str, stored: str) -> tuple[bool, bool]:
+    """(匹配, 需重洗)。老明文（无前缀）匹配时第二项 True，由调用方据此升级存储。"""
+    if not stored.startswith("pbkdf2_sha256$"):
+        return pw == stored, True
+    try:
+        _, it, salt_hex, hash_hex = stored.split("$")
+        dk_hex = await _pbkdf2_hex(pw, bytes.fromhex(salt_hex), int(it))
+        return secrets.compare_digest(dk_hex, hash_hex), False
+    except Exception:
+        return False, False
+
+
 async def register(body: dict) -> Response:
     name = (body.get("username") or "").strip()
     password = body.get("password") or ""
@@ -94,7 +137,7 @@ async def register(body: dict) -> Response:
     users = await load_users()
     if name in users:
         raise Bad("这个用户名已经被注册了", status=409)
-    users[name] = password
+    users[name] = await _hash_pw(password)
     await save_users(users)
     return Response.json({"ok": True, "user": name}, headers=_cookie_header(await _issue(name)))
 
@@ -106,8 +149,13 @@ async def login(body: dict) -> Response:
     if name not in users:
         # 用户名不存在与密码错误同一个口径：别替别人确认了哪个用户名注册过。
         raise Bad("用户名或密码不对", status=401)
-    if users[name] != password:
+    matched, rehash = await _verify_pw(password, users[name])
+    if not matched:
         raise Bad("用户名或密码不对", status=401)
+    if rehash:
+        # 老明文条目：登录成功顺手升级成哈希再落盘，下次就走哈希校验。
+        users[name] = await _hash_pw(password)
+        await save_users(users)
     return Response.json({"ok": True, "user": name}, headers=_cookie_header(await _issue(name)))
 
 

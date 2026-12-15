@@ -11,7 +11,7 @@ from workers import Response
 import common
 import jd_ingest
 import resume
-from persona import init_persona_from_text, read_upload, save_targets, MAX_BYTES
+from persona import init_persona_from_text, read_upload, save_targets, MAX_BYTES, diagnose
 
 VALID_OPS = {"set", "add", "remove", "move"}
 
@@ -54,7 +54,13 @@ async def persona_init(request) -> Response:
     except Exception:
         raise Bad("简历上传失败")
     try:
-        return Response.json(await init_persona_from_text(text))
+        saved = await init_persona_from_text(text)
+        # 诊断是"第一分钟"的加成，不是上传的前置条件：失败就不带，前端退回计数提示。
+        try:
+            diag = await diagnose()
+        except Exception:
+            diag = None
+        return Response.json({**saved, **({"diagnosis": diag} if diag else {})})
     except Exception as e:
         # LLM 全链挂掉或 JSON 修不回来：与从前 FastAPI 版的 502 口径一致。
         return Response.json({"detail": f"LLM 解析失败：{e}"}, status=502)

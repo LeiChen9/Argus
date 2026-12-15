@@ -22,6 +22,12 @@ from workers import Response
 
 SESSION_HEADER = "x-session-id"
 
+# 单条输入上限：拦掉"几十万字糊脸"那种拿 Argus 当通用大设定聊天工具的滥用
+# （DeepSeek 恋爱脑翻车同款）。正常求职对话、整段 JD 粘贴都在此之内——超了直接
+# 报人话，不静默截断（截断会让用户以为模型收到了其实没有）。
+MAX_MSG_CHARS = 8000
+MAX_ATT_CHARS = 12000
+
 
 class Bad(Exception):
     """HTTP 边界错误（400/404）。entrypoint 接住它转成 JSON 响应。"""
@@ -53,7 +59,12 @@ async def _payload(request) -> tuple[str, str]:
     msg = (body.get("message") or "").strip()
     if not msg:
         raise Bad("消息为空")
+    if len(msg) > MAX_MSG_CHARS:
+        raise Bad(f"这条太长了（{len(msg)} 字，上限 {MAX_MSG_CHARS}）。对话请直接说事，"
+                  f"整段 JD 可以截图上传")
     att = (body.get("attachment") or "").strip()
+    if len(att) > MAX_ATT_CHARS:
+        raise Bad(f"附件文本过长（{len(att)} 字，上限 {MAX_ATT_CHARS}）")
     return msg, att
 
 

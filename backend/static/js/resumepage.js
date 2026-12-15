@@ -99,6 +99,53 @@ const mover = (path, i, n) => {
   return [mk("↑", i - 1, "往上挪一个"), mk("↓", i + 1, "往下挪一个")];
 };
 
+// 产物以「可复制的文本」离开，绕开格式问题（见 docs/ux_flow.md）。
+const copyText = async (text) => {
+  try {
+    if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return true; }
+  } catch {}
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    const ok = document.execCommand("copy"); ta.remove();
+    return ok;
+  } catch { return false; }
+};
+
+const copyBtn = (label, getText) => {
+  const b = el("button", "intent__chip redit__copy", label);
+  b.type = "button";
+  b.addEventListener("click", async () => {
+    const ok = await copyText(getText());
+    const old = b.textContent;
+    b.textContent = ok ? "已复制" : "复制失败";
+    setTimeout(() => { b.textContent = old; }, 1200);
+  });
+  return b;
+};
+
+const workText = (w) => {
+  const lines = [[w.company, w.role].filter(Boolean).join(" · ")];
+  const span = [w.start_date, w.end_date].filter(Boolean).join("–");
+  if (span) lines.push(span);
+  for (const p of w.projects ?? []) lines.push(`- ${[p.name, p.description].filter(Boolean).join("：")}`);
+  return lines.join("\n");
+};
+
+const resumeText = (doc) => {
+  const lines = [doc.career_name || "简历", ""];
+  for (const w of doc.work_history ?? []) lines.push(workText(w), "");
+  const skills = doc.skills ?? [];
+  if (skills.length) lines.push(`技能：${skills.join("、")}`);
+  for (const e of doc.education ?? []) {
+    const bits = [e.university, e.degree, e.major].filter(Boolean).join(" ");
+    const span = [e.start_date, e.end_date].filter(Boolean).join("–");
+    lines.push(`教育：${[bits, span].filter(Boolean).join(" ")}`);
+  }
+  return lines.join("\n").trim();
+};
+
 // 逐字复刻后端 utils.py 的 apply_patch：op 按序作用在同一份深拷贝上，
 // add 无视末段永远 append，set/remove 按下标。语义不一致的话页面会显示一个
 // 服务端根本不会存的结果。
@@ -282,6 +329,7 @@ const experience = (w, wi) => {
   box.append(bar(key));
   if (editing !== key) {
     box.append(work(w));   // 只读那套，Chat 卡片同款
+    box.append(copyBtn("复制这段", () => workText(w)));
     return box;
   }
   box.append(
@@ -392,7 +440,7 @@ const render = (doc) => {
   }));
   kids.push(skills(doc.skills ?? []), education(doc.education ?? []), status);
   const host = document.getElementById("resume-body");
-  host.replaceChildren(...kids);
+  host.replaceChildren(copyBtn("复制全文", () => resumeText(doc)), ...kids);
   // 节点 detached 时量 scrollHeight 得 0，只能插进去之后再 fit。
   for (const node of host.querySelectorAll(".redit__area")) fit(node);
   host.oninput = onInput;

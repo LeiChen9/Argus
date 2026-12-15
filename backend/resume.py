@@ -71,22 +71,33 @@ DIRECTIVE = """## 当前任务：为「{career}」准备一份简历
 **不要自己评价简历写得好不好**——判断权在筛的那步。你要做的是问出他还没说的东西。"""
 
 
-async def copy_from_persona(career_id: str) -> dict:
+async def copy_from_persona(career_id: str, *, name: str | None = None,
+                            capabilities: list | None = None,
+                            coverage_note: str = "") -> dict:
     """底稿：persona 去掉求职意向，原样落盘。**不调 LLM、不动一个字。**
 
     简历不是生成出来的，是他那份履历去掉求职意向——本来就该先有一份。后面每一次
     改动都是在这份上打 patch，所以这一步必须逐字来自 persona。
+
+    name / capabilities 给「按方向即时建」用：方向没有 careers.json 定义，名字和能力
+    由调用方（directions）传进来，能力快照就存在这份简历上，critique 直接读它。
     """
     persona = {k: v for k, v in get_persona().items() if k not in TARGET_KEYS}
     if not persona.get("work_history"):
         raise ValueError("还没有 persona，先让他传一份简历")
-    career = {c["career_id"]: c for c in load_file(CAREERS)["careers"]}[career_id]
-    return await save_file_async(resume_file(career_id), {
+    if name is None:
+        career = {c["career_id"]: c for c in load_file(CAREERS)["careers"]}[career_id]
+        name = career["name"]
+    doc = {
         "career_id": career_id,
-        "career_name": career["name"],
+        "career_name": name,
         "updated_at": time.strftime("%Y-%m-%d %H:%M"),
         "resume": {**persona, "edits": []},
-    })
+    }
+    if capabilities is not None:
+        doc["capabilities"] = capabilities
+        doc["coverage_note"] = coverage_note
+    return await save_file_async(resume_file(career_id), doc)
 
 
 async def apply_edits(career_id: str, ops: list, reason: str) -> dict:
@@ -202,7 +213,16 @@ async def critique(career_id: str) -> dict:
     """筛简历。输入只有「职能要求 + 简历成品」，没有原始履历。"""
     path = resume_file(career_id)
     saved = load_file(path)
-    career = {c["career_id"]: c for c in load_file(CAREERS)["careers"]}[career_id]
+    # 职能要求的来源：方向简历自带 capabilities 快照；真 Career 从 careers.json 取。
+    # 两者都没有（如 careers.json 还没生成）也不报错——至少用名字兜住，不挡住筛简历。
+    career = next((c for c in (load_file(CAREERS) or {}).get("careers", [])
+                   if c.get("career_id") == career_id), {})
+    requirement = {
+        "name": saved.get("career_name") or career.get("name", ""),
+        "positioning": career.get("positioning", ""),
+        "membership_criteria": career.get("membership_criteria", ""),
+        "capabilities": saved.get("capabilities") or career.get("capabilities") or [],
+    }
 
     report = await ask_json_async("""你在筛简历。
 
@@ -241,7 +261,7 @@ async def critique(career_id: str) -> dict:
 真实存在的路径，填不出来的那条就归到 needs_mining。`verdict` 无论给什么，`fixable` 与
 `needs_mining` 合起来至少一条：空手而归的话，下一步就没有可执行的东西，只能拿着同一份
 简历再问一遍。""", [
-        "<职能要求>\n" + json.dumps(career, ensure_ascii=False, indent=2) + "\n</职能要求>",
+        "<职能要求>\n" + json.dumps(requirement, ensure_ascii=False, indent=2) + "\n</职能要求>",
         "<简历>\n" + body(saved) + "\n</简历>",
     ], temperature=0.3, model=MODEL)
 

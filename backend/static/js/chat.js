@@ -1,6 +1,6 @@
 import { jobCards } from "./cards.js";
 import { resumeCard, suggestionCard } from "./resume.js";
-import { go } from "./nav.js";
+import { go, navigate } from "./nav.js";
 import { api, readJson } from "./api.js";
 
 // 当前会话 id 存 localStorage。列表不从这里来——列表是 R2 上真实存在的
@@ -153,6 +153,54 @@ const showResume = (data) => {
 const clearResume = () => {
   resumeNode?.remove();
   resumeNode = null;
+};
+
+// 阶段给的"下一步"：只出现在"该去别的 tab"时。点击像点 tab 一样跳过去。
+const showActions = (actions) => {
+  const bar = document.createElement("div");
+  bar.className = "chat-actions";
+  for (const a of actions) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "intent__chip";
+    b.textContent = a.label;
+    b.addEventListener("click", () => navigate(a.view));
+    bar.append(b);
+  }
+  msgs.appendChild(bar);
+  msgs.scrollTop = msgs.scrollHeight;
+};
+
+// 上传后的即时诊断卡：一屏"它懂我"。数据来自 init 响应的 diagnosis（见 persona.diagnose）。
+// 样式复用 .jobs-guide，零新增 CSS；文本一律 textContent。
+const diagnosisCard = (d) => {
+  const mk = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  };
+  const sec = mk("section", "jobs-guide");
+  const head = mk("header", "jobs-guide__head");
+  head.append(mk("h2", "jobs-guide__title", "我看完你的简历了"), mk("p", "jobs-guide__sub", d.read || ""));
+  sec.append(head);
+  const rows = [
+    ...(d.strengths || []).map((s) => ["信号", s]),
+    ...(d.gaps || []).map((s) => ["空白", s]),
+  ];
+  if (rows.length) {
+    const group = mk("div", "jobs-guide__group");
+    for (const [label, text] of rows) {
+      const body = mk("div", "jobs-guide__body");
+      body.append(mk("b", null, label), mk("p", null, text));
+      const r = mk("div", "jobs-guide__row");
+      r.append(body);
+      group.append(r);
+    }
+    sec.append(group);
+  }
+  if (d.first) sec.append(mk("p", "jobs-guide__note", `建议：${d.first}`));
+  return sec;
 };
 
 // ── 会话侧栏 ──
@@ -542,6 +590,7 @@ const sendMessage = async (message, attachment = "") => {
       for (const group of groups.values()) show(suggestionCard(group));
     }
     if (data.resume) showResume(data.resume);
+    if (data.actions?.length) showActions(data.actions);
     loadSessions();  // 会话可能刚落 R2（首轮），刷新标题与时间
   } catch (err) {
     // 用户主动停止不算错误：一个 AbortError 直接静默，气泡上已经标了「已停止」。
@@ -649,6 +698,9 @@ form.addEventListener("submit", async (event) => {
         const data = await readJson(res);
         if (!res.ok) {
           show(row("them", `解析失败：${data.detail || res.status}`));
+        } else if (data.diagnosis) {
+          msgs.appendChild(diagnosisCard(data.diagnosis));
+          msgs.scrollTop = msgs.scrollHeight;
         } else {
           const n_work = data.work_history?.length ?? 0;
           const n_skill = data.skills?.length ?? 0;

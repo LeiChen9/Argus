@@ -201,6 +201,10 @@ class Default(WorkerEntrypoint):
             if path not in NO_STORE_PATHS:
                 await self._refresh()
             if path.startswith("/api/chat"):
+                # 带模型的这两条可能要按方向即时抽能力（读共享池），先把池灌进 store；
+                # 会话列表/删除/历史等只读会话对象的端点不需要，跳过省一次 R2 往返。
+                if path in ("/api/chat", "/api/chat/stream"):
+                    await self._refresh_market()
                 try:
                     return _no_store(await api_chat.dispatch(path, request))
                 except api_chat.Bad as e:
@@ -209,7 +213,14 @@ class Default(WorkerEntrypoint):
                 try:
                     if path == "/api/persona/init":
                         return _no_store(await api_write.persona_init(request))
-                    return _no_store(await api_write.persona_targets(request))
+                    resp = await api_write.persona_targets(request)
+                    # 方向一确定就在后台把 Career 地图烘起来，用户不用自己发现去 Career 点生成；
+                    # 生成完「挖」的路才通。入队失败绝不影响保存意向。
+                    try:
+                        await self._start_generation()
+                    except Exception:
+                        pass
+                    return _no_store(resp)
                 except api_write.Bad as e:
                     return _no_store(Response.json({"detail": e.detail}, status=e.status))
             if path == "/api/jd/ingest":

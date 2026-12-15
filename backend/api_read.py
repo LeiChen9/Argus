@@ -13,6 +13,7 @@ import json
 import jobs
 import persona
 import resume
+import stage
 
 
 def _json(payload, status: int = 200):
@@ -71,4 +72,5 @@ async def me(user: str):
     except Exception:
         usage = {}
     return _json({"me": {"user": user},
+                  "stage": stage.current(),
                   "usage": {k: v for k, v in usage.items() if not k.startswith("_")}})

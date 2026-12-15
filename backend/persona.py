@@ -75,6 +75,8 @@ STORE_PATH = Path(__file__).resolve().parents[1] / "data" / USER / "persona.json
 
 MAX_BYTES = 200 * 1024
 ALLOWED_SUFFIX = {".md", ".txt"}
+# 喂抽取模型的简历字数上限：真实简历 <5K，这里只防"塞几十万字糊脸"把一次调用打成几万 token。
+RESUME_MAX_CHARS = 20000
 
 # 聊天里聊出来的求职意向，不是简历抽取的产物，故不进 RESUME_TO_PERSONA。
 TARGET_KEYS = ("target", "target_base", "target_salary")
@@ -147,6 +149,9 @@ async def parse_resume_llm(text: str) -> dict:
     if not body:
         logger.info("parse_resume_llm: empty resume, return {}")
         return {}
+    if len(body) > RESUME_MAX_CHARS:
+        logger.info("parse_resume_llm: 截断超长简历 %d → %d", len(body), RESUME_MAX_CHARS)
+        body = body[:RESUME_MAX_CHARS]
     t0 = time.perf_counter()
     msg = await call_llm_async(
         [{"role": "user", "content": build_resume_prompt(body)}],
@@ -175,3 +180,36 @@ async def init_persona_from_text(text: str) -> dict:
         if key in current:
             data[key] = current[key]
     return await save_persona(data)
+
+
+DIAGNOSE_PROMPT = """你在以招聘方的视角快速看一份候选人档案，回答"这人是谁、强在哪、致命空白在哪"。
+只输出合法 JSON，不要解释、不要 markdown 代码块。
+
+要求：
+1. read：一句话说清"我读到你是谁"（职能 / 资历 / 方向），别复述字段。
+2. strengths：2 条最强信号，必须指向档案里真实存在的经历或能力，说清为什么是信号。
+3. gaps：2 条最致命、会在简历关卡住他的空白；没有就少给，不要凑。
+4. first：一句话，建议先从哪段经历开始深挖。
+
+格式：
+{{"read":"","strengths":["",""],"gaps":["",""],"first":""}}
+
+档案：
+{persona}"""
+
+
+async def diagnose() -> dict:
+    """上传后即时诊断：一屏"它懂我"。pin Gemini（判断力活），失败由调用方兜。
+
+    只读当前 persona，不落盘——诊断是给用户看的第一印象，不是档案的一部分。
+    档案里没有履历时返回空，前端会退回原来的"解析完成"提示。
+    """
+    data = get_persona()
+    if not data.get("work_history"):
+        return {}
+    msg = await call_llm_async(
+        [{"role": "user", "content": DIAGNOSE_PROMPT.format(
+            persona=json.dumps(data, ensure_ascii=False, indent=2))}],
+        temperature=0.3, pinned=GEMINI_MODEL, max_tokens=2048,
+    )
+    return clean_llm_json(msg["content"])

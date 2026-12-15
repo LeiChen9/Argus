@@ -22,6 +22,7 @@ import json
 import logging
 
 import applications
+import directions
 from common import call_llm_async, clean_llm_json, _input_tokens
 from persona import get_persona
 from resume import (
@@ -55,12 +56,17 @@ def read_persona() -> dict:
 
 @tool
 def read_careers() -> dict:
-    """Career 全量：定位、归属判据、能力清单、成员岗位。6 个 Career 一次读完，
-    模型才能横向比较。只回 careers 数组，generated_at 之类的元信息对回答没用。"""
-    doc = load_file(CAREERS)
-    if not doc:
-        return {"status": "error", "detail": "还没有 careers.json"}
-    return {"status": "ok", "careers": doc.get("careers", [])}
+    """Career 定义 + 用户选的方向。用户问某类岗位要什么能力、或要开始为某个方向准备简历时读。
+    返回 real careers（可能为空）和 directions（用户在 Jobs 选的方向，可直接
+    start_resume(career_id) 开挖，不必等 Career 地图生成）。"""
+    doc = load_file(CAREERS) or {}
+    careers = doc.get("careers", [])
+    targets = get_persona().get("target") or []
+    known = {c.get("name") for c in careers}
+    dirs = [{"career_id": directions.slug(t), "name": t} for t in targets if t not in known]
+    if not careers and not dirs:
+        return {"status": "error", "detail": "还没有方向或 careers.json，先让他去 Jobs 选方向"}
+    return {"status": "ok", "careers": careers, "directions": dirs}
 
 
 # ── JD 匹配 ───────────────────────────────────────────────────────────────
@@ -169,17 +175,38 @@ async def update_application(record_id: str, status: str, round: int | None = No
 
 @tool
 async def start_resume(career_id: str) -> dict:
-    """切到「为这个职能准备简历」模式。返回职能要求 + 现有材料的提纲，
-    够 agent 立刻开始对着问，不用再回头翻别的文件。"""
-    careers = load_file(CAREERS)["careers"]
-    if career_id not in {c["career_id"] for c in careers}:
-        raise KeyError(f"没有 {career_id} 这个 Career，现有的有：{' '.join(c['career_id'] for c in careers)}")
-    career = next(c for c in careers if c["career_id"] == career_id)
+    """开始为某个方向准备简历。career_id 来自 read_careers 的 careers 或 directions 都行。
+    若是方向（direction），会现场按岗位池抽能力，**不必等 Career 地图生成**。
+    还没有这份简历时，会按他传的履历（去掉求职意向）建底稿。返回方向要求 + 现有材料
+    提纲，够 agent 立刻开始对着问，不用再回头翻别的文件。"""
     persona = get_persona()
-    out = {
+    saved = load_file(resume_file(career_id))
+    doc = load_file(CAREERS) or {}
+    career = next((c for c in doc.get("careers", []) if c.get("career_id") == career_id), None)
+
+    if saved:
+        caps = saved.get("capabilities") or (career or {}).get("capabilities") or []
+        info = {"career_id": career_id, "name": saved.get("career_name", ""),
+                "positioning": (career or {}).get("positioning", "")}
+        resume_hint = "已存在，直接读它继续"
+    elif career:
+        caps = career.get("capabilities", [])
+        info = {k: career.get(k) for k in ("career_id", "name", "positioning")}
+        await copy_from_persona(career_id)
+        resume_hint = "已按 persona 建好底稿（去掉求职意向）。他不提就别催——改是他自己的事"
+    else:
+        name = directions.name_for(career_id, persona.get("target") or [])
+        if not name:
+            raise KeyError(f"没有 {career_id} 这个 Career 或方向，先调 read_careers 看有哪些")
+        caps, note = await directions.capabilities(name)
+        info = {"career_id": career_id, "name": name, "positioning": ""}
+        await copy_from_persona(career_id, name=name, capabilities=caps, coverage_note=note)
+        resume_hint = "已按 persona 建好底稿，并按这个方向抽好了能力要求。他不提就别催——改是他自己的事"
+
+    return {
         "status": "ok",
-        "career": {k: career.get(k) for k in ("career_id", "name", "positioning")},
-        "capabilities": career.get("capabilities", []),
+        "career": info,
+        "capabilities": caps,
         "已知的经历": [
             {"公司": w.get("company"), "职位": w.get("role"),
              "起止": f"{w.get('start_date', '')}–{w.get('end_date', '')}",
@@ -187,15 +214,9 @@ async def start_resume(career_id: str) -> dict:
             for w in persona.get("work_history", [])
         ],
         "已知的技能": persona.get("skills", []),
+        "简历": resume_hint,
         "提醒": "以上是他自己写的，只写了自以为拿得出手的部分。据此开始提问。",
     }
-    # 没有简历就先有一份：persona 去掉求职意向，逐字拷贝，不调 LLM。
-    if load_file(resume_file(career_id)):
-        out["简历"] = "已存在，直接读它继续"
-    else:
-        await copy_from_persona(career_id)
-        out["简历"] = "已按 persona 建好底稿（去掉求职意向）。他不提就别催——改是他自己的事"
-    return out
 
 
 @tool
@@ -320,10 +341,12 @@ def propose_resume_edit(career_id: str, path: str, value: str) -> dict:
 
 # ── 上下文压缩 ───────────────────────────────────────────────────────────
 
-# 上下文按 token 阈值压缩，不再按轮数截断。128k 对当前链上模型都留了余量，
-# 也给一次大工具返回（read_careers 约 5.4k、read_job_gap 最大约 7.1k）留空间。
-# 压缩只动本进程内存，不落盘。
-COMPACT_THRESHOLD = 128_000
+# 上下文按 token 阈值压缩，不再按轮数截断。阈值必须明显高于正常单轮体量（一次大
+# 工具返回 read_careers 约 5.4k / read_job_gap 约 7.1k + 保留的最近 12 轮），否则每轮
+# 都触发压缩 = 多一次 LLM 调用，反而更贵。这里从 128k 收到 24k：既挡住"长会话滚雪球"
+# 把单轮输入打成几万 token（DeepSeek 恋爱脑翻车同款），又不至于频繁误触。
+# 单条输入的封顶在 api_chat / persona 侧另管；压缩只动本进程内存，不落盘。
+COMPACT_THRESHOLD = 24_000
 COMPACT_KEEP_TURNS = 6  # 压缩时保留最近 6 轮原文（12 条）
 
 

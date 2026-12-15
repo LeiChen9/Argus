@@ -5,6 +5,7 @@
 ## 产品与流程
 - [product.md](product.md) — 产品方向、商业模式、卖点
 - [workflow.md](workflow.md) — S0–S5 求职流程与产物语义
+- [ux_flow.md](ux_flow.md) — 体验动线、stage 阶段表、action 卡契约
 
 ## 技术
 - [tech_doc.md](tech_doc.md) — 技术选型与已定决策

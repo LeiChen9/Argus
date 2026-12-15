@@ -62,6 +62,14 @@ export const go = (name, path) => {
 
 export const back = () => go(last);
 
+// 程序化导航（给 chat 的 action 卡用）：像点 tab 一样带上前端的 loader。
+// 直接走 app.js 注册的 onRoute(enter)，避免 go 只切视图、不加载数据。
+export const navigate = (name, path) => {
+  const target = path ?? PATH[name];
+  if (!target) return;
+  if (location.pathname !== target) history.pushState({ view: name }, "", target);
+  onRoute(name);
+};
 addEventListener("popstate", () => {
   const name = route();
   if (name) onRoute(name);

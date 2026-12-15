@@ -242,11 +242,19 @@ button { font: inherit; color: inherit; }
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 22px;
   padding: 16px 20px 24px;
   overflow-y: auto;
   overflow-x: hidden;
+}
+/* 竖直居中靠这层 auto 边距：装得下就居中；内容过高时贴顶、可滚动，不会叠到顶栏上 */
+.home__col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 22px;
+  width: 100%;
+  margin: auto 0;
+  flex-shrink: 0;
 }
 
 .tabbar {
@@ -321,6 +329,9 @@ button { font: inherit; color: inherit; }
   gap: 8px;
   padding: 14px 14px 4px;
 }
+
+/* 阶段给的下一步按钮（chat 内）：复用 .intent__chip 的 pill，这里只管排布 */
+.chat-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .msg {
   display: flex;
@@ -1071,6 +1082,8 @@ button { font: inherit; color: inherit; }
   gap: 10px;
 }
 .jobs__grid .jobcard { flex: initial; }
+/* hidden 属性会被上面的 display:grid/flex 盖掉，这里补一条让切换真正生效 */
+.jobs__grid[hidden], .rlist[hidden] { display: none; }
 
 /* ── 岗位详情 ── */
 .view--job { display: block; }
@@ -1269,6 +1282,8 @@ details[open] > .ai__sum .ai__chev { transform: rotate(-135deg) translate(-2px, 
 .rcard__gaps li { margin: 4px 0; font-size: 12.5px; line-height: 1.55; color: var(--ink-2); }
 .rcard__gapn { margin: 6px 0 0; font-size: 11.5px; color: var(--accent); }
 .rcard__edit { margin: 12px 0 0; font-size: 11px; color: var(--ink-3); }
+.rcard__progress { margin: 8px 0 0; font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.redit__copy { margin: 6px 0; }
 
 .rcard__link {
   display: block;

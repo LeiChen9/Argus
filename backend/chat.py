@@ -14,6 +14,7 @@ import json
 import logging
 
 import common
+import stage
 from common import render_markdown, call_llm_async, call_llm_stream_async
 from sessions import (
     load as _load_session, save as _save_session,
@@ -42,7 +43,7 @@ SYSTEM_PROMPT = """你是 Argus，一个职业发展助手。
 通过持续对话理解用户的画像和求职意向，帮他/她准备简历、分析岗位 JD、判断岗位匹配度、找出岗位适合投递的简历，提供打招呼开场白等求职策略。
 
 你的材料都在只读文件里，需要哪份读哪份，不要预读、不要一次读全。
-读哪个由当前问题决定：read_careers 读 careers.json，岗位侧要什么能力；
+读哪个由当前问题决定：read_careers 给 real Careers 和用户选的方向（directions），方向也可直接 start_resume 开挖、不用等地图生成；
 read_resume(career_id) 读 data/resumes 下他自己改过的那份简历。没有的别硬读。
 
 读完直接回答用户关心的事，不要罗列你读了哪些文件、也不要复述文件里的原始结构。
@@ -50,8 +51,9 @@ read_resume(career_id) 读 data/resumes 下他自己改过的那份简历。没�
 
 用户**贴来一份岗位 JD**时，调 analyze_jd 从现有简历里挑出最合适的，并把开场白一并给他。
 
-**简历**：用户想为某个职能准备简历时（不管是他说「我想投经营分析」还是「帮我改改简历」），
-你自己判断该针对哪个职能，调 start_resume 开始跟他聊——不要问用户要点哪个按钮。
+**简历**：用户想为某个职能/方向准备简历时（不管是他说「我想投经营分析」还是「帮我改改简历」），
+你自己判断该针对哪个职能，调 start_resume 开始跟他聊——不要问用户要点哪个按钮。career_id 优先用
+read_careers 里 career_id；只有方向时用 directions 的 career_id，不必等 Career 地图生成。
 用户要改/翻译/润色简历某段时，调 propose_resume_edit（path + 新文本）生成建议卡，用户在卡片里改好点「用到简历」才落盘——你不能直接改他的文件。回复只说改的是哪一段、为什么，不要把整段文本再贴一遍。
 
 **投递**：用户贴 JD 时照常调 analyze_jd，它会顺手记下这笔投递。用户说「约面了 / 一面 / 二面 / 挂了 / 拿到 offer」时，先用 recent_applications 认出是哪个岗位（说不清就把最近几条列给他挑；消息里带了投递记录 id 就直接 read_application 读它），要 JD 全文再 read_application，然后用 update_application 记下状态，并针对这份 JD 给面试准备。状态只是记账，不要追问他「投了几家」这类他答不上来的事。用户消息里如果带了 `<attached_jd>…</attached_jd>`，那是他随这条消息上传的 JD 截图整理后的原文——直接把它作为 analyze_jd 的 jd 参数去分析，绝不要再让他贴一遍。"""
@@ -70,7 +72,9 @@ async def _current_resume(sid: str) -> dict | None:
 
 async def _system_prompt(sid: str) -> str:
     saved = await _current_resume(sid)
-    turns = [SYSTEM_PROMPT]
+    st = stage.current()
+    turns = [SYSTEM_PROMPT,
+             f"## 用户当前阶段\n\n{st['title']}：{st['hint']}\n把话头往这一步引，但别生硬复述这句。"]
     resumes = list_resumes()
     if resumes:
         lines = "\n".join(f"- {r['career_id']}｜{r['career_name']}｜改于 {r['updated_at']}" for r in resumes)
@@ -98,7 +102,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "read_careers",
-            "description": "读岗位侧的 Career 定义：每个 Career 的定位、岗位归属判据、要求的能力清单（分 core/important/bonus）及成员岗位。用户问某类岗位要什么能力、或这几个岗位像不像一类时读。",
+            "description": "读岗位侧信息：real Careers（定位、归属判据、能力清单、成员岗位）以及用户在 Jobs 选的方向（directions）。方向可直接 start_resume(career_id) 开挖，不必等 Career 地图生成。用户问某类岗位要什么能力、或要开始为某方向准备简历时读。",
             "parameters": {"type": "object", "properties": {}},
         },
     },
@@ -118,7 +122,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "start_resume",
-            "description": "开始为某个职能准备简历。这个职能还没有简历时，会按他自己传的那份履历（去掉求职意向）建一份底稿。返回该职能的定位与能力要求、以及他现有材料的提纲，够你据此开始提问。用户想投某个职能时调它，不要问用户要点哪个按钮。简历之后由他自己去 Resume 页改，你不碰它。",
+            "description": "开始为某个方向准备简历。career_id 来自 read_careers 的 careers 或 directions 都行；是方向时会现场按岗位池抽能力，不必等 Career 地图生成。这个方向还没有简历时，会按他自己传的那份履历（去掉求职意向）建一份底稿。返回方向定位与能力要求、以及现有材料提纲，够你据此开始提问。用户想投某个方向时调它，不要问用户要点哪个按钮。简历之后由他自己去 Resume 页改，你不碰它。",
             "parameters": {
                 "type": "object",
                 "properties": {"career_id": {"type": "string", "description": "career_id，来自 read_careers"}},
@@ -361,6 +365,10 @@ async def _finish(sid: str, message: str, msg: dict, cards: list | None,
         resp["jobs"] = cards
     if suggestions:
         resp["suggestions"] = suggestions
+    cta = stage.current().get("cta") or {}
+    # 只把"离开 chat 去别处"的下一步做成按钮；chat 内的动作靠文字引导，不放空按钮。
+    if cta.get("view") and cta["view"] != "chat":
+        resp["actions"] = [{"label": cta.get("label") or "下一步", "view": cta["view"]}]
     card = await _resume_card(sid)
     if card:
         resp["resume"] = card

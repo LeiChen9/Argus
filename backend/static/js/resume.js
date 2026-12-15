@@ -52,6 +52,13 @@ export const resumeCard = (resume) => {
     box.append(v);
   }
 
+  // 挖掘进度：已采纳的 AI 建议（edits 里 reason 以「AI 建议」开头）+ 还剩几处缺口。
+  const gaps = review.needs_mining ?? [];
+  const mined = (resume.edits ?? []).filter((e) => (e.reason || "").startsWith("AI 建议")).length;
+  if (mined || gaps.length) {
+    box.append(el("p", "rcard__progress", `挖掘进度：已挖 ${mined} 段 · 还缺 ${gaps.length} 处`));
+  }
+
   (resume.work_history ?? []).forEach((w) => box.append(work(w)));
 
   const skills = resume.skills ?? [];
@@ -60,7 +67,6 @@ export const resumeCard = (resume) => {
   }
 
   // 缺口不是这份简历的缺陷，是下一轮该问什么——所以单独拎出来，不混在工作经历里。
-  const gaps = review.needs_mining ?? [];
   if (gaps.length) {
     const list = el("ul", "rcard__gaps");
     gaps.forEach((g) => list.append(el("li", "", [g.capability, g.ask].filter(Boolean).join(" —— "))));

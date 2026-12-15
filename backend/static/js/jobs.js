@@ -118,7 +118,7 @@ const emptyState = (persona, total) => {
 
 // ── 顶部模式切换：岗位池 / 我的投递 ──
 let mode = "pool";
-const MODES = [["pool", "岗位池"], ["mine", "我的投递"]];
+const MODES = [["pool", "岗位池"], ["mine", "看过的 JD"]];
 
 const renderSeg = () => {
   seg.replaceChildren(...MODES.map(([m, label]) => {
@@ -156,7 +156,7 @@ const loadPool = async () => {
 
 // ── 我的投递：只读列表，点一条回 Chat 接着聊 ──
 // 这里是脚手架，不做催办：不挂红点、不做进度条，状态靠聊天里「约面了」自动更新。
-const STATUS = { greeting: "打招呼", interview: "约面", offer: "Offer", rejected: "未过" };
+const STATUS = { greeting: "看过", interview: "约面", offer: "Offer", rejected: "未过" };
 
 const continueInChat = (a) => {
   const label = [a.company, a.title].filter(Boolean).join(" ");
@@ -185,7 +185,7 @@ const loadMine = async () => {
     const { applications } = await apiJson("/api/applications");
     const rows = Array.isArray(applications) ? applications : [];
     if (!rows.length) {
-      mine.replaceChildren(mk("p", "placeholder__note", "还没有投递记录。在 Chat 里贴一份 JD 就会自动记在这里。"));
+      mine.replaceChildren(mk("p", "placeholder__note", "还没有记录。在 Chat 里贴一份 JD 会自动记在这（看过 ≠ 已投递）。"));
       return;
     }
     mine.replaceChildren(...rows.map(appRow));

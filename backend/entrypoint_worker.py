@@ -202,8 +202,8 @@ class Default(WorkerEntrypoint):
             # 给 HTML 打 no-store 保证部署即生效；其余（万一）原样放行，保留 vendor 长缓存。
             resp = await self.env.ASSETS.fetch(request)
             return _no_store(resp) if "text/html" in (resp.headers.get("content-type") or "") else resp
-        if path in ("/api/auth/login", "/api/auth/register"):
-            # 这三个端点的 Bad 要在这里接住：它们排在业务路由那套 try 之外，
+        if path in ("/api/auth/login", "/api/auth/register", "/api/auth/recover", "/api/auth/reset"):
+            # 这几个端点的 Bad 要在这里接住：它们排在业务路由那套 try 之外，
             # 漏掉的话「密码不对」会变成 500（1101），而不是用户该看的 401。
             try:
                 body = await request.json()
@@ -214,6 +214,10 @@ class Default(WorkerEntrypoint):
             try:
                 if path == "/api/auth/register":
                     return _no_store(await api_auth.register(body))
+                if path == "/api/auth/recover":
+                    return _no_store(await api_auth.recover(body))
+                if path == "/api/auth/reset":
+                    return _no_store(await api_auth.reset(body))
                 return _no_store(await api_auth.login(body))
             except api_auth.Bad as e:
                 return _no_store(Response.json({"detail": e.detail}, status=e.status))

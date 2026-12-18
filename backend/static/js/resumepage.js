@@ -16,6 +16,7 @@ import { go, back as navBack, onLeave, routeId } from "./nav.js";
 import { loadIndex, work, verdictTag } from "./resume.js";
 import { api, errNote } from "./api.js";
 
+const clone = (v) => (globalThis.structuredClone ? structuredClone(v) : JSON.parse(JSON.stringify(v)));
 const list = document.getElementById("resume-list");
 
 const row = (entry) => {
@@ -201,7 +202,7 @@ const flush = () => {
     if (doc && id === currentId) state = doc;
     // ops 在 POST 之前就清了。存上就接着新真相画，没存上就退回旧真相——
     // 页面从此看到的和服务器上的永远是同一份。
-    view = structuredClone(state);
+    view = clone(state);
     return doc;
   });
   return chain;
@@ -221,7 +222,7 @@ const submit = async () => {
 // 重画一遍就回去了。
 const cancel = () => {
   ops.clear();
-  view = structuredClone(state);
+  view = clone(state);
   editing = null;
   paint();
 };
@@ -502,7 +503,7 @@ const show = async (id) => {
   shown = id;
   editing = null;
   state = doc;
-  view = structuredClone(doc);
+  view = clone(doc);
   render(view);
   go("resumedit");
   focusFromUrl();

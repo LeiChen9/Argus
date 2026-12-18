@@ -6,13 +6,14 @@ import { api, readJson } from "./api.js";
 // 当前会话 id 存 localStorage。列表不从这里来——列表是 R2 上真实存在的
 // 会话（发过第一条消息才有），这里只记「正在看哪个」。空会话不落 R2。
 const saveSid = (v) => { try { localStorage.setItem("argus_sid", v); } catch {} };
+const uuid = () => crypto.randomUUID ? crypto.randomUUID() : ([1e7] + -1e3 + -4e3 + -8e3 + -1e11).replace(/[018]/g, (c) => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
 const storedSid = () => {
   try {
     let v = localStorage.getItem("argus_sid");
-    if (!v) { v = crypto.randomUUID(); saveSid(v); }
+    if (!v) { v = uuid(); saveSid(v); }
     return v;
   } catch {
-    return crypto.randomUUID();
+    return uuid();
   }
 };
 let sid = storedSid();
@@ -302,7 +303,7 @@ const switchSession = async (next) => {
 // 不动列表（列表是 R2 的真实记录，没变化），只把高亮收掉——省一次慢请求。
 const resetToBlank = () => {
   abortTurn();
-  sid = crypto.randomUUID();
+  sid = uuid();
   saveSid(sid);
   msgs.replaceChildren();
   lastUserNode = null;

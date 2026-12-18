@@ -114,6 +114,9 @@ button { font: inherit; color: inherit; }
   padding: 0;
 }
 .view--me .me { margin: 0 auto; padding: 0 18px 40px; }
+.view--guide { display: block; overflow-y: auto; }
+.guide { display: flex; flex-direction: column; align-items: center; gap: 14px; max-width: 420px; margin: 0 auto; padding: 48px 24px 32px; text-align: center; }
+body.is-guest .tabbar { display: none; }
 
 .view.is-active {
   animation: viewIn 420ms var(--spring) both;
@@ -1707,6 +1710,12 @@ button.me-row:active { background: rgba(62, 54, 46, 0.05); }
 }
 @keyframes introPop {
   from { opacity: 0; transform: translateY(10px) scale(0.96); }
+}
+.intro__guide {
+  width: auto;
+  height: min(46vh, 420px);
+  max-width: 100%;
+  animation: introPop 0.7s var(--soft) both;
 }
 .intro__title {
   margin: 0;

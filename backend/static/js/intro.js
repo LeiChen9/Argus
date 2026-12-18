@@ -31,6 +31,20 @@ const SLIDES = [
   },
 ];
 
+const ua = navigator.userAgent;
+const ios = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const mobile = ios || /Android/i.test(ua);
+const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+if (mobile && !standalone) {
+  SLIDES.splice(SLIDES.length - 1, 0, {
+    art: ios
+      ? `<img class="intro__guide" src="assets/install-guide.png" alt="Safari 分享菜单中的「添加到主屏幕」">`
+      : `<div class="intro__chat"><p class="intro__bubble intro__bubble--them">Chrome</p><p class="intro__bubble intro__bubble--me">菜单 → 安装应用</p></div>`,
+    title: "把我放到主屏幕。",
+    text: ios ? "点底部「分享」→「添加到主屏幕」→「添加」。从图标打开，用起来更像 App。" : "点右上角菜单 →「安装应用 / 添加到主屏幕」。从图标打开，用起来更像 App。",
+  });
+}
+
 let showing = false;
 
 export function maybeShowIntro(onStart) {

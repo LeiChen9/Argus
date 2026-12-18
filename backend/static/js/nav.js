@@ -8,7 +8,7 @@ const TAB_PAGES = new Set(["chat", "resume", "jobs", "career", "me"]);
 
 // 顶层页面各有自己的路径，浏览器返回/刷新/直达才走得通；详情页也走真路径，
 // 只是带 id：/job/<id>、/resume/<id>、/app/<id>。
-const PATH = { chat: "/", resume: "/resume", jobs: "/jobs", career: "/career", me: "/me" };
+const PATH = { chat: "/", resume: "/resume", jobs: "/jobs", career: "/career", me: "/me", guide: "/welcome" };
 const VIEW = Object.fromEntries(Object.entries(PATH).map(([v, p]) => [p, v]));
 VIEW["/chat"] = "chat"; // 旧的 /chat 链接仍然有效
 const DETAIL = /^\/(job|resume|app)\/(.+)$/;
@@ -77,6 +77,5 @@ addEventListener("popstate", () => {
 });
 
 const wide = matchMedia("(min-width: 768px)");
-wide.addEventListener("change", () => {
-  if (cur === "chat") app?.classList.toggle("side-open", wide.matches);
-});
+const onWide = () => { if (cur === "chat") app?.classList.toggle("side-open", wide.matches); };
+wide.addEventListener ? wide.addEventListener("change", onWide) : wide.addListener(onWide);

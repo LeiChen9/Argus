@@ -4,6 +4,15 @@
   "compatibility_date": "2026-10-16",
   "compatibility_flags": ["python_workers"],
 
+  // 自定义域名 argus.riceball.uk；关闭 workers.dev，只走自定义域名。
+  "workers_dev": false,
+  "routes": [
+    { "pattern": "argus.riceball.uk", "custom_domain": true }
+  ],
+  "vars": {
+    "MAIL_FROM": "Argus <noreply@mail.riceball.uk>"
+  },
+
   // 前端随 Worker 一起发，和 /api 同源，不需要 CORS。目录只指 backend/static：
   // 指向仓库根会把 .env、data/、persona.json 一起传上去。
   // SPA 回退：未命中的非 /api 路径都回 index.html（前端走真路径 pushState，

@@ -34,18 +34,25 @@ function renderLogin(message) {
   loginMode = message || "";
   box.replaceChildren();
 
+  let mode = "login"; // login | register | recover | reset
   const form = el("form", "meform");
   const user = el("input", "meform__input");
-  user.name = "username"; user.placeholder = "用户名"; user.autocomplete = "username";
-  user.required = true; user.maxLength = 24;
+  user.name = "username"; user.autocomplete = "username";
+  user.required = true; user.maxLength = 64;
   const pass = el("input", "meform__input");
   pass.name = "password"; pass.type = "password"; pass.placeholder = "密码";
   pass.autocomplete = "current-password"; pass.required = true;
+  const code = el("input", "meform__input");
+  code.name = "code"; code.inputMode = "numeric"; code.placeholder = "邮箱验证码";
+  code.autocomplete = "one-time-code";
+  code.hidden = true; code.required = false;
 
   const note = el("p", "meform__note", message || "");
   const swap = el("button", "meform__alt", "没有账号？注册");
   swap.type = "button";
-  form.append(user, pass);
+  const forgot = el("button", "meform__alt", "忘记密码");
+  forgot.type = "button";
+  form.append(user, pass, code);
 
   const submit = el("button", "meform__btn", "登录");
   submit.type = "submit";
@@ -53,37 +60,71 @@ function renderLogin(message) {
 
   const send = async (path, body) => {
     note.textContent = "…";
-    try {
-      const res = await api(path, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const data = await readJson(res);
-      if (!res.ok) throw Object.assign(new Error(data.detail || `HTTP ${res.status}`), { detail: data.detail });
-      note.textContent = "";
-      const next = sessionStorage.getItem("argus_after_login");
-      sessionStorage.removeItem("argus_after_login");
-      location.assign(next === "chat" ? "/chat" : "/");
-    } catch (e) {
-      note.textContent = e.detail || e.message || "登录失败";
-    }
+    const res = await api(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await readJson(res);
+    if (!res.ok) throw Object.assign(new Error(data.detail || data.error || `HTTP ${res.status}`),
+      { detail: data.detail || data.error });
+    return data;
   };
 
-  form.addEventListener("submit", (e) => {
+  const render = () => {
+    user.readOnly = mode === "reset";
+    pass.hidden = mode === "recover";
+    pass.required = mode !== "recover";
+    code.hidden = mode !== "reset";
+    code.required = mode === "reset";
+    forgot.hidden = mode !== "login";
+    swap.textContent = mode === "register" ? "已有账号？登录" : mode === "login" ? "没有账号？注册" : "返回登录";
+    submit.textContent = { login: "登录", register: "注册并登录", recover: "发送验证码", reset: "设置新密码" }[mode];
+    user.placeholder = "邮箱或用户名";
+    pass.placeholder = mode === "reset" ? "新密码" : "密码";
+    pass.autocomplete = mode === "reset" ? "new-password" : "current-password";
+  };
+
+  form.addEventListener("submit", async (e) => {
     e.preventDefault();
-    send(registering ? "/api/auth/register" : "/api/auth/login", { username: user.value.trim(), password: pass.value });
+    try {
+      if (mode === "login" || mode === "register") {
+        await send(`/api/auth/${mode}`, { username: user.value.trim(), password: pass.value });
+        note.textContent = "";
+        const next = sessionStorage.getItem("argus_after_login");
+        sessionStorage.removeItem("argus_after_login");
+        location.assign(next === "chat" ? "/chat" : "/");
+      } else if (mode === "recover") {
+        await send("/api/auth/recover", { username: user.value.trim() });
+        mode = "reset";
+        render();
+        note.textContent = "如果这个邮箱可用，验证码已发出";
+      } else {
+        await send("/api/auth/reset", { username: user.value.trim(), code: code.value.trim(), password: pass.value });
+        mode = "login";
+        pass.value = code.value = "";
+        render();
+        note.textContent = "密码已更新，请登录";
+      }
+    } catch (err) {
+      note.textContent = err.detail || err.message || "请求失败";
+    }
   });
 
-  let registering = false;
   swap.addEventListener("click", () => {
-    registering = !registering;
-    submit.textContent = registering ? "注册并登录" : "登录";
-    swap.textContent = registering ? "已有账号？登录" : "没有账号？注册";
-    note.textContent = registering ? "注册后上传简历，选择方向即可开始" : "";
+    mode = mode === "register" ? "login" : mode === "login" ? "register" : "login";
+    render();
+    note.textContent = mode === "register" ? "注册后上传简历，选择方向即可开始" : "";
   });
 
-  box.append(form, swap);
+  forgot.addEventListener("click", () => {
+    mode = "recover";
+    render();
+    note.textContent = "";
+  });
+
+  box.append(form, swap, forgot);
+  render();
   user.focus();
 }
 

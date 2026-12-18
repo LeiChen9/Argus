@@ -28,26 +28,27 @@ el.replaceChildren(span("greet__lead", lead), span("greet__hook", hook));
 
 // 受保护页面遇到 401 就送回 Me 页重新登录；Me 自身不跳，避免冷启动时把游客弹去注册。
 whenUnauthorized(() => {
-  if (route() === "me") return;
+  if (route() === "me" || route() === "guide" || !loggedIn) return;
   go("me");
   loadMe();
 });
 
-// 未登录只放行 Me 页（登录）；对话和其他受保护入口都会被送去登录。
+// 未登录只放行引导页和登录页；对话和其他受保护入口都会被送去引导页。
 let loggedIn = false;
 let authReady = false; // false = 还在认身份，别把「未知」当成「未登录」去拦导航
 onAuthChange((on) => {
   loggedIn = on;
   authReady = true;
+  document.body.classList.toggle("is-guest", !on);
   if (on) initChat();
-  else if (route() !== "me") go("me");
+  else if (route() !== "me" && route() !== "guide") go("guide");
 });
 
 // 导航：底部固定 tabbar，入口在页面最下方。
 const enter = (view) => {
-  if (authReady && !loggedIn && view !== "me") {
+  if (authReady && !loggedIn && view !== "me" && view !== "guide") {
     if (view === "chat") sessionStorage.setItem("argus_after_login", "chat");
-    go("me");
+    go("guide");
     return;
   }
   go(view);
@@ -70,9 +71,10 @@ for (const item of document.querySelectorAll(".tab")) {
 
 // 顶部固定 logo：任何页面点它都回对话。
 document.getElementById("toplogo").addEventListener("click", () => enter("chat"));
+document.getElementById("guide-login")?.addEventListener("click", () => { go("me"); loadMe(); });
 
 // 进站先认一下身份：按地址栏路径落到对应页面（拿来就能直达 /、/jobs…），
-// 没登录的受保护页面会被 enter 的闸门送去 Me 页。
+// 没登录的受保护页面会被 enter 的闸门送去引导页。
 const boot = loadMe().then(() => {
   authReady = true;
   enter(route() || "chat");

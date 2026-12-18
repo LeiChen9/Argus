@@ -74,7 +74,7 @@ async def _system_prompt(sid: str) -> str:
     saved = await _current_resume(sid)
     st = stage.current()
     turns = [SYSTEM_PROMPT,
-             f"## 用户当前阶段\n\n{st['title']}：{st['hint']}\n把话头往这一步引，但别生硬复述这句。"]
+             f"## 用户当前进度\n\n{st['title']}：{st['hint']}\n先回答他问的；除非他在问下一步，否则不主动引导。"]
     resumes = list_resumes()
     if resumes:
         lines = "\n".join(f"- {r['career_id']}｜{r['career_name']}｜改于 {r['updated_at']}" for r in resumes)
@@ -331,10 +331,8 @@ async def _answer(sid: str, message: str, model_text: str, on_delta=None, on_res
 async def _messages(sid: str, message: str) -> list[dict]:
     """一轮对话要发给模型的消息。流式和非流式共用。"""
     sess = await _load_session(sid)
-    before = len(sess["history"])
-    history = await auto_compact(sess["history"])
-    if len(sess["history"]) != before:
-        await _save_session(sid, sess)
+    # 压缩只发生在发给模型的这一份副本上，绝不写回会话文件——否则用户可见的历史会被摘要吞掉。
+    history = await auto_compact(list(sess["history"]))
     # 落盘的 assistant 条目带 model（前端灰字用），发给 provider 前剔掉——未知字段
     # 会被部分 provider 400。只留消息协议的三件套。
     history = [{k: v for k, v in m.items() if k in ("role", "content", "tool_calls")} for m in history]

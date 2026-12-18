@@ -43,6 +43,8 @@ def resume_file(career_id: str) -> Path:
 
 # persona 的求职意向三个字段不属于简历。拷贝时剔掉。
 TARGET_KEYS = ("target", "target_base", "target_salary")
+# 母版简历的元数据（意向、时间戳、改动账）也不进定制简历正文。
+_META_KEYS = (*TARGET_KEYS, "updated_at", "edits")
 
 # 筛简历钉 gemini。容灾链链首那几个免费小模型判不准——「够吸引我」是个需要判断力的活，
 # 交给弱模型等于没筛。（pinned 只影响第一次尝试，失败仍照常降级，common.call_llm。）
@@ -82,7 +84,7 @@ async def copy_from_persona(career_id: str, *, name: str | None = None,
     name / capabilities 给「按方向即时建」用：方向没有 careers.json 定义，名字和能力
     由调用方（directions）传进来，能力快照就存在这份简历上，critique 直接读它。
     """
-    persona = {k: v for k, v in get_persona().items() if k not in TARGET_KEYS}
+    persona = {k: v for k, v in get_persona().items() if k not in _META_KEYS}
     if not persona.get("work_history"):
         raise ValueError("还没有 persona，先让他传一份简历")
     if name is None:

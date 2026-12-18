@@ -21,7 +21,7 @@ USER = os.environ.get("ARGUS_USER", "lbb")
 STORE = Path(__file__).resolve().parents[1] / "data" / USER / "applications.json"
 
 MAX_RECORDS = 200      # 上限：超了丢最旧的，防止单文件无限长
-JD_KEEP = 1200         # 存多长 JD：够准备面试，又不把文件撑大
+JD_KEEP = 4000         # 存多长 JD：够在「投过的岗位」里看完整 JD，又不把文件撑太大
 MATCH_TEXT = 600       # 算相似度只看前 600 字，压住 pyodide 的 10ms CPU
 SHINGLE = 3            # 3-gram 集合，中文短片段也能对上
 SIM_THRESHOLD = 0.7    # 同一 JD 重贴/轻微编辑的相似度线
@@ -112,6 +112,17 @@ def recent(limit: int = 8) -> dict:
     """最近的投递摘要，新的在前。用户问投过什么、或说约面了没贴 JD 时用。"""
     rows = _load()[-limit:][::-1]
     return {"status": "ok", "applications": [_summary(r) for r in rows]}
+
+
+def cards(limit: int = 50) -> dict:
+    """Jobs 页「投过的岗位」卡片：比 recent 多带 JD 与开场白，只读。"""
+    out = []
+    for r in _load()[-limit:][::-1]:
+        row = _summary(r)
+        row["jd"] = r.get("jd", "")
+        row["greeting"] = r.get("greeting", "")
+        out.append(row)
+    return {"status": "ok", "applications": out}
 
 
 def get(record_id: str) -> dict:

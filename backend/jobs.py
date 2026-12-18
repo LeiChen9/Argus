@@ -8,8 +8,10 @@ entrypoint_worker.py），本模块只留领域函数。
 """
 
 import os
+import re
 import time
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 from persona import TARGET_KEYS, get_persona
@@ -25,7 +27,183 @@ CAREERS = Path(__file__).resolve().parents[1] / "data" / USER / "careers.json"
 # 共享池：Worker 从 R2 _shared/market_jobs.jsonl 读（入口灌进 store）；离线回落到
 # 本地产物，方便本地起 Worker 前先看到真实数据。
 MARKET_KEY = "_shared/market_jobs.jsonl"
+REFRESH_KEY = "_shared/market_refresh.json"
+REFRESH_COOLDOWN = 24 * 3600
 MARKET_LOCAL = Path(__file__).resolve().parents[1] / "market" / "sampled_final" / "all_social.jsonl"
+
+ONLINE_FRESH_DAYS = 3
+CELL_MIN = 8
+STALE_DAYS = 14
+REMOVE_DAYS = 30
+SHARED_USER = "__shared__"
+
+
+def refresh_key(user: str) -> str:
+    return REFRESH_KEY if user == SHARED_USER else f"users/{user}/jobs_refresh.json"
+
+
+def pool_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _parse_ts(value) -> float:
+    if not value:
+        return 0.0
+    text = str(value).strip()
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        try:
+            return datetime.strptime(text[:19], "%Y-%m-%d %H:%M:%S").timestamp()
+        except ValueError:
+            return 0.0
+
+
+def _age_days(row: dict, now: float | None = None) -> float:
+    last = _parse_ts(row.get("last_seen_at") or row.get("collected_at")
+                     or row.get("first_seen_at"))
+    if not last:
+        return 0.0
+    return max(0.0, (now or time.time()) - last) / 86400
+
+
+def row_key(row: dict) -> str:
+    return (f"{row.get('source', '')}:{row.get('source_id', '')}"
+            if row.get("source_id") else
+            row.get("url") or f"{row.get('company', '')}:{row.get('title', '')}")
+
+
+def row_cities(row: dict) -> set[str]:
+    cities = {c for c in (row.get("cities") or []) if c}
+    if row.get("city"):
+        cities.add(row["city"])
+    return cities
+
+
+def row_directions(row: dict) -> list[str]:
+    dirs = row.get("directions") or []
+    return dirs if dirs else ([row["primary_direction"]] if row.get("primary_direction") else [])
+
+
+def row_matches_direction(row: dict, direction: str) -> bool:
+    wanted = direction_tokens(direction)
+    return any(direction_tokens(d) & wanted for d in row_directions(row))
+
+
+def is_fresh(row: dict, days: float = ONLINE_FRESH_DAYS, now: float | None = None) -> bool:
+    return row.get("status") != "removed" and _age_days(row, now) <= days
+
+
+def demand_signature(targets, base: str) -> str:
+    return json.dumps({"base": (base or "").strip(), "target": sorted(set(targets or []))},
+                      ensure_ascii=False, sort_keys=True)
+
+
+def coverage_gaps(rows: list[dict], targets, base: str, directions,
+                  need: int = CELL_MIN, days: float = ONLINE_FRESH_DAYS,
+                  now: float | None = None) -> list[dict]:
+    city = (base or "").strip()
+    if city.endswith("市"):
+        city = city[:-1]
+    gaps = []
+    for direction in directions:
+        if not direction_hit(direction, targets or ()):
+            continue
+        have = sum(
+            1 for row in rows
+            if is_fresh(row, days, now)
+            and row_matches_direction(row, direction)
+            and city in row_cities(row)
+        )
+        if have < need:
+            gaps.append({"direction": direction, "city": city, "have": have,
+                         "need": need, "users": 1})
+    return sorted(gaps, key=lambda c: (c["have"] - c["need"], c["direction"]))
+
+
+def loads_market(text: str | None) -> list[dict]:
+    return [json.loads(line) for line in (text or "").splitlines() if line.strip()]
+
+
+def dumps_market(rows: list[dict]) -> str:
+    return "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+
+
+def merge_market_rows(existing: list[dict], collected: list[dict],
+                      selected_keys: set[str], now: str | None = None) -> tuple[list[dict], dict]:
+    now = now or pool_now()
+    indexed = {row_key(row): dict(row) for row in existing if row_key(row)}
+    order = list(dict.fromkeys(row_key(row) for row in existing if row_key(row)))
+    stats = {"added": 0, "updated": 0}
+    for row in collected:
+        key = row_key(row)
+        if not key:
+            continue
+        old = indexed.get(key)
+        if old is not None:
+            merged = {**old, **row}
+            merged["first_seen_at"] = (old.get("first_seen_at") or old.get("last_seen_at")
+                                       or old.get("collected_at") or now)
+            merged["last_seen_at"] = now
+            merged["status"] = "active"
+            indexed[key] = merged
+            stats["updated"] += 1
+        elif key in selected_keys:
+            indexed[key] = {**row, "first_seen_at": now, "last_seen_at": now,
+                            "status": "active"}
+            order.append(key)
+            stats["added"] += 1
+    return [indexed[k] for k in order], stats
+
+
+def prune_market_rows(rows: list[dict], now: str | None = None) -> tuple[list[dict], dict]:
+    now = now or pool_now()
+    now_ts = _parse_ts(now)
+    stats = {"stale": 0, "removed": 0}
+    out = []
+    for row in rows:
+        row = dict(row)
+        age = _age_days(row, now_ts)
+        if row.get("status") != "removed":
+            if age > REMOVE_DAYS:
+                row["status"] = "removed"
+                row["removed_at"] = now
+                stats["removed"] += 1
+            elif age > STALE_DAYS:
+                row["status"] = "stale"
+                stats["stale"] += 1
+        out.append(row)
+    return out, stats
+
+
+def live_market_rows(rows: list[dict]) -> list[dict]:
+    return [r for r in rows if r.get("status") != "removed"]
+
+
+def liveness_candidates(rows: list[dict], targets, base: str, limit: int = 6) -> list[dict]:
+    city = (base or "").strip().removesuffix("市")
+
+    def score(row):
+        return (0 if any(direction_hit(d, targets or ()) for d in row_directions(row))
+                and (not city or city in row_cities(row)) else 1,
+                _parse_ts(row.get("last_checked_at")), _parse_ts(row.get("last_seen_at")))
+
+    picked = [r for r in rows if r.get("status") != "removed" and str(r.get("url") or "").startswith("http")]
+    return sorted(picked, key=score)[:limit]
+
+
+def mark_liveness(rows: list[dict], key: str, removed: bool,
+                  now: str | None = None) -> None:
+    now = now or pool_now()
+    for row in rows:
+        if row_key(row) != key:
+            continue
+        row["last_checked_at"] = now
+        if removed:
+            row["status"] = "removed"
+            row["removed_at"] = now
+        return
+
 
 
 def _now() -> str:
@@ -75,13 +253,11 @@ def save_snapshot(cards: list[dict], keyword: str) -> None:
     save_file(STORE, store)
 
 
-def _market_rows() -> list[dict]:
+def market_rows() -> list[dict]:
     text = store_get(MARKET_KEY)
     if text is None and MARKET_LOCAL.exists():
         text = MARKET_LOCAL.read_text(encoding="utf-8")
-    if not text:
-        return []
-    return [json.loads(line) for line in text.splitlines() if line.strip()]
+    return loads_market(text)
 
 
 def _market_card(row: dict) -> dict:
@@ -109,17 +285,30 @@ def _market_card(row: dict) -> dict:
     }
 
 
+def direction_tokens(label: str) -> set[str]:
+    """方向标签拆成原子词：池里写「商业分析/经营分析」，用户意向可能只填其中一个。"""
+    return {t.strip() for t in re.split(r"[/、，,]", label or "") if t.strip()}
+
+
+def direction_hit(row_dir: str, targets) -> bool:
+    """岗位池方向与用户意向是否有交集；意向为空时不命中（保持原有口径）。"""
+    wanted = {t for target in targets or () for t in direction_tokens(target)}
+    return bool(direction_tokens(row_dir) & wanted)
+
+
 def market_cards() -> dict:
-    """共享池按 Persona 求职意向过滤：主方向命中 + 城市（若填了）。"""
+    """共享池按 Persona 求职意向过滤：任一方向命中 + 城市（若填了）。"""
     persona = get_persona()
-    targets = set(persona.get("target") or [])
+    targets = persona.get("target") or []
     base = persona.get("target_base") or ""
-    rows = _market_rows()
+    rows = live_market_rows(market_rows())
     picked = [
         _market_card(row) for row in rows
-        if row.get("primary_direction") in targets and (not base or row.get("city") == base)
+        if any(direction_hit(d, targets) for d in row_directions(row))
+        and (not base or row.get("city") == base or base in (row.get("cities") or []))
     ]
-    updated = max((r.get("collected_at", "") for r in rows), default="")[:10]
+    updated = max((r.get("last_seen_at") or r.get("collected_at", "") for r in rows),
+                  default="")[:10]
     return {"updated_at": updated, "total": len(rows), "jobs": picked}
 
 

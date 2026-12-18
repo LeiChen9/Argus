@@ -20,7 +20,7 @@ from pathlib import Path
 
 from common import GEMINI_MODEL, call_llm_async, clean_llm_json
 import os
-from utils import load_file, save_file_async, store_active
+from utils import apply_patch, load_file, save_file_async, store_active
 
 # 离线管线服务于单个账号：产物落 data/<用户>/，与 R2 上的命名空间一致。
 # 默认 lbb；给别的账号跑离线脚本就 ARGUS_USER=xxx python3 …（Worker 侧由 cookie 决定）。
@@ -81,6 +81,13 @@ RESUME_MAX_CHARS = 20000
 # 聊天里聊出来的求职意向，不是简历抽取的产物，故不进 RESUME_TO_PERSONA。
 TARGET_KEYS = ("target", "target_base", "target_salary")
 
+# persona.json 就是「母版简历」：用户经历的唯一底稿，和定制简历共用同一套编辑
+# 工具。TARGET_KEYS 是搜索元数据、updated_at/edits 是账，都不进简历正文。
+MASTER_ID = "master"
+MASTER_NAME = "母版简历"
+MASTER_META_KEYS = (*TARGET_KEYS, "updated_at", "edits")
+_BODY_KEYS = ("work_history", "skills", "education")
+
 _persona: dict | None = None
 
 
@@ -125,6 +132,39 @@ async def save_persona(data: dict) -> dict:
     _persona = data
     await save_file_async(STORE_PATH, data)
     return data
+
+
+def master_document() -> dict | None:
+    """母版简历的对外视图，形状与 resume.document() 一致：正文平铺 + 元信息。
+    求职意向是搜索元数据、不进简历正文，故剔除；没有经历时返回 None。"""
+    data = get_persona()
+    if not any(data.get(k) for k in _BODY_KEYS):
+        return None
+    body = {k: v for k, v in data.items() if k not in MASTER_META_KEYS}
+    return {**body, "career_id": MASTER_ID, "career_name": MASTER_NAME,
+            "updated_at": data.get("updated_at", ""), "edits": data.get("edits", []),
+            "review": {}}
+
+
+async def apply_master_edits(ops: list, reason: str) -> dict:
+    """用户手改母版简历的唯一入口，ops 语义与 resume.apply_edits 一致：只动
+    work_history/skills/education，意向与改动账原样保留。任何想 patch edits 的
+    op 都拒绝——那是系统记的账。"""
+    data = dict(get_persona())
+    if not data.get("work_history"):
+        raise FileNotFoundError("还没有母版简历，先上传一份")
+    if any(op.get("path") == "/edits" or str(op.get("path", "")).startswith("/edits/") for op in ops):
+        raise ValueError("edits 是系统记的账，不许 patch；改简历内容，不要动改动历史")
+    base = {k: data.get(k, []) for k in _BODY_KEYS}
+    patched, applied = apply_patch(base, ops)
+    if not applied:
+        return master_document()
+    now = time.strftime("%Y-%m-%d %H:%M")
+    data.update(patched)
+    data["edits"] = [*data.get("edits", []), {"at": now, "reason": reason, "applied": applied}]
+    data["updated_at"] = now
+    await save_persona(data)
+    return master_document()
 
 
 def read_upload(name: str, raw: bytes) -> str:
@@ -179,6 +219,7 @@ async def init_persona_from_text(text: str) -> dict:
     for key in TARGET_KEYS:
         if key in current:
             data[key] = current[key]
+    data["updated_at"] = time.strftime("%Y-%m-%d %H:%M")
     return await save_persona(data)
 
 

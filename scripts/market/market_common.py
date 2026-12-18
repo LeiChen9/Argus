@@ -123,3 +123,27 @@ def fetch_json(url: str, *, method: str = "GET", headers: dict | None = None,
         if attempt + 1 < attempts:
             time.sleep(1.0)
     raise RuntimeError(last or "fetch failed")
+
+
+def fetch_text(url: str, *, headers: dict | None = None, proxy: str | None = None,
+               attempts: int = 2) -> str:
+    """拉取 HTML/文本（跟随跳转、自动解压），给需要解析页面的源用。"""
+    env = dict(os.environ)
+    env.pop("ALL_PROXY", None)
+    env.pop("all_proxy", None)
+    cmd = ["curl", "-sS", "-L", "--compressed", "--max-time", "35", "-A", UA]
+    if proxy:
+        cmd += ["-x", proxy]
+    for key, value in (headers or {}).items():
+        cmd += ["-H", f"{key}: {value}"]
+    cmd.append(url)
+
+    last = None
+    for attempt in range(attempts):
+        proc = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=50)
+        if proc.returncode == 0 and proc.stdout:
+            return proc.stdout
+        last = (proc.stderr or f"curl exit {proc.returncode}").strip()[:200]
+        if attempt + 1 < attempts:
+            time.sleep(1.0)
+    raise RuntimeError(last or "fetch failed")

@@ -15,7 +15,7 @@ const SLIDES = [
       <p class="intro__bubble intro__bubble--me">噢，我确实做过——我是按消费频次分的。</p>
     </div>`,
     title: "有些经历，要 Argus 问出来。",
-    text: "他对着 JD 和面试官视角发问，把你自己略过、但对面试很有用的部分挖出来。",
+    text: "他对着 JD 和面试官视角发问，把你自己略过、但对面试有用的部分梳理出来。",
   },
   {
     art: `<div class="intro__resume"><div class="intro__resume-head"><b>简历</b><span>招聘者视角</span></div><i></i><i></i><i class="is-short"></i><p>定稿由你完成</p></div>`,
@@ -25,7 +25,7 @@ const SLIDES = [
   {
     art: `<div class="intro__map"><div class="intro__card"><b>目标岗位</b><span>同类岗位已经归好类</span></div><div class="intro__card"><b>能力地图</b><span>核心能力 · 加分项</span></div></div>`,
     title: "先看清方向，再准备怎么讲。",
-    text: "Jobs 和 Career 帮你看岗位和能力地图；面试怎么讲，可以在 Chat 里先过一遍。",
+    text: "在「岗位」和「对话」里看岗位、理能力；面试怎么讲，可以提前练一遍。",
     note: "有简历就传 PDF / md / txt；顶部头像随时回首页。",
     start: true,
   },

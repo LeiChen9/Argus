@@ -23,6 +23,8 @@ const file = document.getElementById("file");
 const attach = document.getElementById("attach");
 const chip = document.getElementById("chip");
 const send = document.getElementById("send");
+const chatEmpty = document.getElementById("chat-empty");
+const startersEl = document.getElementById("chat-starters");
 
 // ── 会话侧栏 ──
 const app = document.querySelector(".app");
@@ -46,6 +48,20 @@ let lastUserNode = null;
 let recoverGen = 0;
 let roundGen = 0;
 let historyGen = 0;
+// 母版是否已有内容：重传会整份替换母版，已建的方向简历不受影响。有内容就先确认。
+let hasMaster = false;
+
+// 空对话时显示问候与起步提示；有任意消息就只显示消息列表。
+const syncEmpty = () => {
+  if (!chatEmpty) return;
+  const has = msgs.children.length > 0;
+  chatEmpty.hidden = has;
+  msgs.hidden = !has;
+};
+if (chatEmpty) {
+  new MutationObserver(syncEmpty).observe(msgs, { childList: true });
+  syncEmpty();
+}
 
 const setBusy = (on) => {
   busy = on;
@@ -72,24 +88,18 @@ const stop = () => {
 const show = (node) => {
   msgs.appendChild(node);
   msgs.scrollTop = msgs.scrollHeight;
+  syncEmpty();
   return node;
 };
 
 // 流式过程中那个正在长大的气泡：停止时要给它留个「已停止」的记号。
 let pendingBubble = null;
 
-const row = (who, text, bubble) => {
+const row = (who, text, bubble, raw = false) => {
   const el = document.createElement("div");
   el.className = `msg msg--${who}`;
-  if (who === "them") {
-    const avatar = document.createElement("img");
-    avatar.className = "avatar";
-    avatar.src = "assets/argus-anime.webp";
-    avatar.alt = "";
-    el.appendChild(avatar);
-  }
   bubble ??= document.createElement("p");
-  bubble.classList.add("bubble");
+  if (!raw) bubble.classList.add("bubble");
   if (text !== null) bubble.textContent = text;
   el.appendChild(bubble);
   return el;
@@ -98,20 +108,11 @@ const row = (who, text, bubble) => {
 // Argus 的回复是后端渲染好的 markdown HTML。div 而非 p：回复里有 h3/ul/hr
 // 等块级元素，放进 p 会被浏览器拆散、DOM 结构坏掉。
 // 只给这个函数用 innerHTML —— 用户自己的消息和错误文案仍走 row() 的 textContent。
-// assistant 回复下的来源模型灰字。挂了才有——加载中的打字气泡不带。
-const appendModel = (el, model) => {
-  if (!model) return;
-  const tag = document.createElement("div");
-  tag.className = "msg__model";
-  tag.textContent = model;
-  el.appendChild(tag);
-};
-
-const showReply = (html, model) => {
+const showReply = (html) => {
   const bubble = document.createElement("div");
   bubble.className = "bubble md";
   bubble.innerHTML = html;
-  appendModel(show(row("them", null, bubble)), model);
+  show(row("them", null, bubble));
 };
 
 // 刷新后把整段对话重建出来。会话在 R2（按 sid），刷新只是丢了界面。
@@ -125,7 +126,7 @@ const restoreHistory = async () => {
     if (gen !== historyGen || !Array.isArray(messages)) return;
     for (const m of messages) {
       if (m.role === "user") show(row("me", m.content));
-      else showReply(m.html, m.model);
+      else showReply(m.html);
     }
   } catch {}
 };
@@ -182,11 +183,11 @@ const diagnosisCard = (d) => {
   };
   const sec = mk("section", "jobs-guide");
   const head = mk("header", "jobs-guide__head");
-  head.append(mk("h2", "jobs-guide__title", "我看完你的简历了"), mk("p", "jobs-guide__sub", d.read || ""));
+  head.append(mk("h2", "jobs-guide__title", "简历诊断"), mk("p", "jobs-guide__sub", d.read || ""));
   sec.append(head);
   const rows = [
-    ...(d.strengths || []).map((s) => ["信号", s]),
-    ...(d.gaps || []).map((s) => ["空白", s]),
+    ...(d.strengths || []).map((s) => ["最强信号", s]),
+    ...(d.gaps || []).map((s) => ["主要空白", s]),
   ];
   if (rows.length) {
     const group = mk("div", "jobs-guide__group");
@@ -199,7 +200,7 @@ const diagnosisCard = (d) => {
     }
     sec.append(group);
   }
-  if (d.first) sec.append(mk("p", "jobs-guide__note", `建议：${d.first}`));
+  if (d.first) sec.append(mk("p", "jobs-guide__note", `建议先看：${d.first}`));
   return sec;
 };
 
@@ -489,7 +490,7 @@ const recoverReply = async (sent, gen) => {
       const res = await api("/api/chat/history", { headers: { "X-Session-Id": sid } });
       const t = (await res.json()).turn;
       if (gen !== recoverGen) return false; // 落盘对上了也可能已是新一轮的回合
-      if (t && t.user === sent && t.reply) { showReply(t.reply, t.model); return true; }
+      if (t && t.user === sent && t.reply) { showReply(t.reply); return true; }
     } catch {}
     await new Promise((r) => setTimeout(r, 2000));
   }
@@ -537,15 +538,13 @@ const readStream = async (res, pending) => {
         bubble.textContent = raw;
         msgs.scrollTop = msgs.scrollHeight;
       } else if (ev === "reply") {
-        const rowEl = pendingBubble;
         pendingBubble = null;
         if (bubble) {
           const md = document.createElement("div");
           md.className = "bubble md";
           md.innerHTML = data.reply;
           bubble.replaceWith(md);
-          appendModel(rowEl, data.model);
-        } else { pending?.remove(); showReply(data.reply, data.model); }
+        } else { pending?.remove(); showReply(data.reply); }
         return data;
       }
     }
@@ -578,7 +577,7 @@ const sendMessage = async (message, attachment = "") => {
     if (!res.ok) throw new Error((await readJson(res)).detail || res.status);
     const data = await readStream(res, pending);
     if (!data) throw new Error("连接中断");
-    if (data.jobs?.length) show(row("them", null, jobCards(data.jobs)));
+    if (data.jobs?.length) show(row("them", null, jobCards(data.jobs), true));
     if (data.suggestions?.length) {
       // 同一段经历/项目的多个字段合并成一张卡，避免并列一堆重复上下文的框。
       const groups = new Map();
@@ -668,6 +667,10 @@ form.addEventListener("submit", async (event) => {
     show(row("me", `上传简历：${pickedFile.name}`));
     file.value = "";
     chip.hidden = true;
+    if (hasMaster && !confirm("已有母版简历，重新上传会整份替换（已建立的方向简历不受影响）。继续？")) {
+      show(row("them", "已取消上传，母版简历保持不变。"));
+      return;
+    }
     const pending = showTyping();
     try {
       const isPdf = pickedFile.type === "application/pdf" || /\.pdf$/i.test(pickedFile.name);
@@ -707,6 +710,7 @@ form.addEventListener("submit", async (event) => {
           const n_edu = data.education?.length ?? 0;
           show(row("them", `解析完成：${n_work} 段经历，${n_skill} 项技能，${n_edu} 段教育`));
         }
+        if (res.ok) { hasMaster = true; renderStarters(true); }
       }
     } catch (err) {
       show(row("them", `解析失败：${err.message}`));
@@ -738,20 +742,40 @@ file.addEventListener("change", () => {
 // 进站初始化：拉会话列表，再把当前 sid 的历史重建成气泡。由 app.js 在登录态
 // 确认后调用——放在模块加载时做会在登录前撞 401，且登录后没人重试。
 // 侧栏默认开合由 nav.js 按视图管（桌面进 chat 默认展开、手机默认收起）。
-const NO_RESUME_GREETING = "你好呀。还没有你的简历，方便的话传一份给我？我想先认识你一下。";
+const STARTERS = [
+  ["简历诊断", "帮我诊断一下我的简历"],
+  ["分析一份 JD", "我有一份 JD 想投"],
+  ["面试准备", "帮我准备面试"],
+  ["补充经历", "帮我梳理还没写进简历的经历"],
+];
+
+const renderStarters = (hasResume) => {
+  if (!startersEl) return;
+  startersEl.replaceChildren();
+  const items = hasResume
+    ? STARTERS.map(([label, text]) => [label, () => sendMessage(text)])
+    : [["上传简历", () => file.click()]];
+  for (const [label, onClick] of items) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "chat-start";
+    b.textContent = label;
+    b.addEventListener("click", () => { if (!busy) onClick(); });
+    startersEl.append(b);
+  }
+};
+
 let started = false;
 export const initChat = () => {
   if (started) return;
   started = true;
   loadSessions();
   restoreHistory();
-  // 还没上传过简历时，Argus 先开口。401 时取不到就算了，登录态由 app.js 管。
+  // 空状态里的起步提示按有没有简历给：没有就先「上传简历」，有就列常用任务。
   api("/api/persona")
     .then((res) => res.json())
-    .then((data) => {
-      if (Object.keys(data).length === 0) show(row("them", NO_RESUME_GREETING));
-    })
-    .catch(() => {});
+    .then((data) => { hasMaster = (data.work_history?.length ?? 0) > 0; renderStarters(hasMaster); })
+    .catch(() => { hasMaster = true; renderStarters(true); });
 };
 
 // 从别的页面（Jobs 的「我的投递」）带一句预填文本回 Chat。不自动发送——

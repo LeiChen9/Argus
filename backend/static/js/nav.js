@@ -4,14 +4,15 @@ const app = document.querySelector(".app");
 const chatActs = ["chat-menu", "chat-new"].map((id) => document.getElementById(id));
 const tabbar = document.getElementById("tabbar");
 const tabs = [...document.querySelectorAll(".tab")];
-const TAB_PAGES = new Set(["home", "chat", "resume", "jobs", "career", "me"]);
+const TAB_PAGES = new Set(["chat", "resume", "jobs", "career", "me"]);
 
 // 顶层页面各有自己的路径，浏览器返回/刷新/直达才走得通；详情页也走真路径，
-// 只是带 id：/job/<id>、/resume/<id>，分别落在 job / resumedit 两个视图。
-const PATH = { home: "/", chat: "/chat", resume: "/resume", jobs: "/jobs", career: "/career", me: "/me" };
+// 只是带 id：/job/<id>、/resume/<id>、/app/<id>。
+const PATH = { chat: "/", resume: "/resume", jobs: "/jobs", career: "/career", me: "/me" };
 const VIEW = Object.fromEntries(Object.entries(PATH).map(([v, p]) => [p, v]));
-const DETAIL = /^\/(job|resume)\/(.+)$/;
-const DETAIL_VIEW = { job: "job", resume: "resumedit" };
+VIEW["/chat"] = "chat"; // 旧的 /chat 链接仍然有效
+const DETAIL = /^\/(job|resume|app)\/(.+)$/;
+const DETAIL_VIEW = { job: "job", resume: "resumedit", app: "appdetail" };
 const detail = () => DETAIL.exec(location.pathname);
 
 // 当前 URL 对应的视图；认不出来（陌生路径）给空串。
@@ -33,7 +34,7 @@ const leaveHooks = {};
 export const onLeave = (name, fn) => { leaveHooks[name] = fn; };
 
 // 详情页不在导航里，返回时要回到它进来之前的那一页。
-let last = "home";
+let last = "chat";
 let cur = "";
 
 export const go = (name, path) => {
@@ -44,7 +45,7 @@ export const go = (name, path) => {
     view.classList.toggle("is-active", on);
   }
   cur = name;
-  if (name !== "job" && name !== "resumedit") last = name;
+  if (name !== "job" && name !== "resumedit" && name !== "appdetail") last = name;
   const tabbarOn = TAB_PAGES.has(name);
   if (tabbar) tabbar.hidden = !tabbarOn;
   app?.classList.toggle("has-tabbar", tabbarOn);

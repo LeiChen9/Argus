@@ -17,8 +17,19 @@
   // Career 生成是分钟级长任务，不能挂在请求/SSE 上。生产者丢进队列，
   // 消费者有最长 15 分钟慢慢算；前端轮询 /api/careers/status。
   "queues": {
-    "producers": [{ "binding": "CAREER_QUEUE", "queue": "argus-careers" }],
-    "consumers": [{ "queue": "argus-careers", "max_batch_size": 1, "max_retries": 1 }]
+    "producers": [
+      { "binding": "CAREER_QUEUE", "queue": "argus-careers" },
+      { "binding": "JOBS_QUEUE", "queue": "argus-jobs" }
+    ],
+    "consumers": [
+      { "queue": "argus-careers", "max_batch_size": 1, "max_retries": 1 },
+      { "queue": "argus-jobs", "max_batch_size": 1, "max_concurrency": 1, "max_retries": 1 }
+    ]
+  },
+
+  // 每周一 03:00 UTC 定时刷新共享岗位池（队列消费者负责采集/分类/写 R2）。
+  "triggers": {
+    "crons": ["0 3 * * 1"]
   },
 
   // 线上数据面：离线管线在本机跑、产物推 R2，Worker 只读（+ chat/resume/persona 的写）。

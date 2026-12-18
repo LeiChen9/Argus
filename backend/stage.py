@@ -23,11 +23,11 @@ def current() -> dict:
     """派生出当前阶段。读的都是 _refresh 已灌进 store 的文本，Worker/离线同构。"""
     persona = get_persona()
     if not persona.get("work_history"):
-        return _stage("no_resume", "还不知道你是谁",
-                      "先传一份简历，我好认识你。", "上传简历", "chat")
+        return _stage("no_resume", "还没有简历",
+                      "上传后可以诊断简历、匹配岗位。", "上传简历", "chat")
     if not (persona.get("target") or []):
-        return _stage("no_target", "还没定方向",
-                      "选求职方向和城市，岗位才有靶子。", "去选方向", "jobs")
+        return _stage("no_target", "还没有方向",
+                      "选一个方向和城市，岗位就能对上号。", "选方向", "jobs")
 
     resumes = list_resumes()
     mined = any((r.get("edits_count") or 0) > 0 for r in resumes)
@@ -35,13 +35,13 @@ def current() -> dict:
     applying = bool(recent(1).get("applications"))
 
     if not mined:
-        return _stage("not_mined", "简历还是底稿",
-                      "去聊那些没写、但面试加分的经历，挖出来。", "开始挖经历", "chat")
+        return _stage("not_mined", "简历还是初版",
+                      "补充还没写进简历的经历。", "补充经历", "chat")
     if not reviewed:
-        return _stage("not_reviewed", "挖了还没筛",
-                      "用招聘方视角看一遍，会不会叫进面试。", "筛一筛简历", "chat")
+        return _stage("not_reviewed", "还没有诊断",
+                      "用招聘方视角看一遍这份简历。", "简历诊断", "chat")
     if not applying:
-        return _stage("no_application", "简历就绪，还没投",
-                      "贴一份 JD，挑最合适的简历并准备开场白。", "贴 JD 试试", "chat")
-    return _stage("applying", "已经在投递了",
-                  "对着 JD 准备面试，约面了就记一笔。", "准备面试", "chat")
+        return _stage("no_application", "还没有投递",
+                      "贴一份 JD，挑一版合适的简历，写开场白。", "分析一份 JD", "chat")
+    return _stage("applying", "在投递中",
+                  "需要时，针对岗位准备面试。", "面试准备", "chat")

@@ -250,5 +250,8 @@ python_modules/
 # Argus: 离线岗位池采集产物（raw/normalized/manifest），只落盘不入库
 /market/
 
+# Argus: 本地共享池/刷新工作副本，不是源码
+/_shared/
+
 # macOS
 .DS_Store

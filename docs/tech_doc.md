@@ -26,6 +26,14 @@ Last updated: 2026-12-05
 - **样本**：254 条 / 212 家 canonical 公司 / 13 细分 / 4 family；城市档一线 129 / 二线 78 / 三线 35。
 - **已知限制**：BOSS 需登录态、反爬/ToS 风险；稀疏方向（MLE/DS/语音/自驾）样本偏少。
 
+### 共享岗位池刷新（2026-12-17）
+
+- 用户更新按用户独立状态 `users/<user>/jobs_refresh.json`；共享池 `_shared/market_jobs.jsonl` 只 merge 不覆盖。每周 cron 仍刷新共享池。
+- 覆盖判定：`(方向, 城市, 新鲜度)` 每格至少 8 条；新鲜度按 `last_seen_at`，在线 3 天、离线池 7 天。点击更新先查池，够就直接复用，不够才按缺口定向补采（单次最多 16 次 fetch）。
+- 同一意向签名 24h 内只允许一次真正补采；改方向或城市立即生效。`argus-jobs` 队列 `max_concurrency=1`，采集串行，避免多人重复爬。
+- 免费档 50 子请求上限：刷新拆成队列分片流水线（`jobs_collect` 定向采集 / `jobs` 定时全量 → `jobs_prepare` 切片 → `jobs_classify` 每片 200 条单独消费 → `jobs_assemble` 采样/合并 → `jobs_cleanup` 清理分片），每次 run 带 `run_id` 隔离，工作文件放 `_shared/market_refresh_work/{run_id}/`，完成后清理；卡死超过 180s 允许重触发。
+- 下架：明确 404/410 立即 `removed`；14 天未见标 `stale`、30 天未见 `removed` 兜底。Jobs 视图过滤 `removed`，投递记录保留。
+
 ---
 
 ## Environment
@@ -133,7 +141,7 @@ docs/                         设计/流程/报告文档（索引见 docs/README
 | Tab | 职责 | 状态 |
 |---|---|---|
 | **Chat** | 更新 Persona 的地方 | 已做：WhatsApp 式气泡 + composer + 上传按钮 |
-| **Jobs** | 共享岗位池按求职意向（方向 + 城市）过滤 | 已做：`_shared/market_jobs.jsonl` → `/api/jobs` 精确匹配 `primary_direction`；空意向给方向选择器（`PATCH /api/persona/targets`）；页头标「命中 N · 池 M（快照，非市场总量）」 |
+| **Jobs** | 共享岗位池按求职意向（方向 + 城市）过滤 | 已做：`_shared/market_jobs.jsonl` → `/api/jobs` 按 `directions` 任一方向命中 + 城市精确匹配；空意向给方向选择器（`PATCH /api/persona/targets`）；页头标「命中 N · 池 M（快照，非市场总量）」 |
 | **Career** | 把活跃岗位收敛成 Career（`workflow.md` S1） | 已做：拉 `/api/careers` 渲染卡片，Career 内岗位横滑轨道 |
 | **Me** | 个人资料与设置 | placeholder |
 

@@ -53,23 +53,19 @@
 
   <main class="stage">
 
-    <!-- ── 首页 ── -->
-    <section class="view view--home is-active" id="view-home">
-      <div class="home__col">
-        <div class="hero">
-          <div class="npc-wrap">
-            <img class="npc" src="assets/argus-anime.webp" width="1024" height="1024"
-                 alt="Argus，一只蹲坐着的奶油色宝可梦">
-          </div>
-          <p class="greeting" id="greeting"></p>
-        </div>
-        <div id="mainline" hidden></div>
-      </div>
-    </section>
-
-    <!-- ── Chat：与 Argus 的对话（tabbar 让位给 composer） ── -->
+    <!-- ── Chat：落地页。空对话时显示问候与起步提示，有消息就只看消息 ── -->
     <section class="view" id="view-chat" hidden>
       <div class="chat">
+        <div class="chat__empty" id="chat-empty">
+          <div class="hero">
+            <div class="npc-wrap">
+              <img class="npc" src="assets/argus-anime.webp" width="1024" height="1024"
+                   alt="Argus，一只蹲坐着的奶油色宝可梦">
+            </div>
+            <p class="greeting" id="greeting"></p>
+          </div>
+          <div class="chat__starters" id="chat-starters"></div>
+        </div>
 
         <div class="msgs" id="msgs"></div>
 
@@ -85,7 +81,10 @@
             </button>
             <textarea class="composer__input" id="input" rows="1" autocomplete="off" placeholder="说说你的经历…"></textarea>
             <button class="icon-btn icon-btn--send" id="send" type="submit" aria-label="发送">
-              <!-- 文字由 CSS ::after 渲染，chat.js 的 setBusy 只切 .icon-btn--busy。 -->
+              <svg class="send-arrow" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M12 19V5m0 0-6 6m6-6 6 6" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span class="send-stop" aria-hidden="true"></span>
             </button>
           </div>
         </form>
@@ -96,7 +95,7 @@
     <!-- ── Resume：用户自己的简历（tabbar 在 Chat 和 Jobs 之间） ── -->
     <section class="view view--resume" id="view-resume" hidden>
       <header class="page-head">
-        <h1 class="page-title">Resume</h1>
+        <h1 class="page-title">简历</h1>
         <p class="page-sub">简历是你的，改动只在你亲手保存时发生。AI 只负责追问和评价。</p>
       </header>
       <div class="rlist" id="resume-list">
@@ -123,14 +122,18 @@
     <!-- ── Jobs：持久化的岗位卡片 ── -->
     <section class="view view--jobs" id="view-jobs" hidden>
       <header class="page-head">
-        <h1 class="page-title">Jobs</h1>
+        <div class="page-head__row">
+          <h1 class="page-title">岗位</h1>
+          <button class="page-link" id="jobs-edit" type="button" hidden>改方向</button>
+          <button class="page-link" id="jobs-refresh" type="button">更新岗位</button>
+        </div>
         <p class="page-sub" id="jobs-meta"></p>
       </header>
       <div class="jobs__seg intent__chips" id="jobs-seg"></div>
       <div class="jobs__grid" id="jobs-grid">
         <p class="placeholder__note">加载中…</p>
       </div>
-      <div class="rlist" id="jobs-mine" hidden></div>
+      <div class="jobs__grid" id="jobs-mine" hidden></div>
     </section>
 
     <!-- ── 岗位详情：卡片点进来，真路径 /job/<id> ── -->
@@ -150,11 +153,27 @@
       </div>
     </section>
 
-    <!-- ── Career：职能地图（S1 产物，scripts/build_careers.py 生成） ── -->
+    <!-- ── 投过的岗位详情：真路径 /app/<id> ── -->
+    <section class="view view--appdetail" id="view-appdetail" hidden>
+      <div class="jdetail">
+        <header class="jdetail__head">
+          <button class="jdetail__back" id="app-back" type="button" aria-label="返回">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M14.5 5.5 8 12l6.5 6.5" stroke="currentColor" stroke-width="2"
+                    stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+          <span class="jdetail__htitle" id="app-htitle">投过的岗位</span>
+        </header>
+        <div class="jdetail__body" id="app-body"></div>
+      </div>
+    </section>
+
+    <!-- ── Career：方向地图与能力清单 ── -->
     <section class="view view--career" id="view-career" hidden>
       <header class="page-head">
-        <h1 class="page-title">Career</h1>
-        <p class="page-sub">岗位地图与能力清单</p>
+        <h1 class="page-title">方向</h1>
+        <p class="page-sub">岗位地图与能力要求</p>
       </header>
       <div class="career-list" id="career-list">
         <div class="placeholder">
@@ -165,10 +184,6 @@
 
     <!-- ── Me：登录 / 账号 / token 用量 ── -->
     <section class="view view--me" id="view-me" hidden>
-      <header class="page-head">
-        <h1 class="page-title">Me</h1>
-        <p class="page-sub">账号与用量</p>
-      </header>
       <div class="me" id="me-body"></div>
     </section>
 
@@ -177,9 +192,9 @@
   <nav class="tabbar" id="tabbar" role="tablist" aria-label="主导航">
     <button class="tab" role="tab" data-view="chat" aria-selected="false" aria-controls="view-chat">
       <svg viewBox="0 0 28 28" fill="none" aria-hidden="true">
-        <path d="M9 4.5h10a6 6 0 0 1 6 6v3.5a6 6 0 0 1-6 6h-3.6l-5.4 3.2V20H9a6 6 0 0 1-6-6v-3.5a6 6 0 0 1 6-6Z" fill="currentColor"/>
+        <path d="M9 4.5h10a6 6 0 0 1 6 6v3.5a6 6 0 0 1-6 6h-3.6l-5.4 3.2V20H9a6 6 0 0 1-6-6V10.5a6 6 0 0 1 6-6Z" fill="currentColor"/>
       </svg>
-      <span>Chat</span>
+      <span>对话</span>
     </button>
     <button class="tab" role="tab" data-view="resume" aria-selected="false" aria-controls="view-resume">
       <svg viewBox="0 0 28 28" fill="none" aria-hidden="true">
@@ -187,7 +202,7 @@
         <path d="M16.4 4.6v4.9a1 1 0 0 0 1 1h4.4" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" opacity=".42"/>
         <path d="M10.6 14h7M10.6 17.6h7M10.6 21.2h4.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
       </svg>
-      <span>Resume</span>
+      <span>简历</span>
     </button>
     <button class="tab" role="tab" data-view="jobs" aria-selected="false" aria-controls="view-jobs">
       <svg viewBox="0 0 28 28" fill="none" aria-hidden="true">
@@ -196,7 +211,7 @@
         <circle cx="14" cy="14.5" r="2.6" fill="currentColor" opacity=".62"/>
         <circle cx="20.5" cy="8.5" r="2.2" fill="currentColor" opacity=".32"/>
       </svg>
-      <span>Jobs</span>
+      <span>岗位</span>
     </button>
     <button class="tab" role="tab" data-view="career" aria-selected="false" aria-controls="view-career">
       <svg viewBox="0 0 28 28" fill="none" aria-hidden="true">
@@ -204,14 +219,14 @@
         <path d="M20.6 7.4 14 14 7.4 20.6 12.6 12.6Z" fill="currentColor" opacity=".45"/>
         <path d="M20.6 7.4 14 14 12.6 12.6Z" fill="currentColor"/>
       </svg>
-      <span>Career</span>
+      <span>方向</span>
     </button>
     <button class="tab" role="tab" data-view="me" aria-selected="false" aria-controls="view-me">
       <svg viewBox="0 0 28 28" fill="none" aria-hidden="true">
         <circle cx="14" cy="9.8" r="4.8" fill="currentColor"/>
         <path d="M14 16.6c-4.7 0-8.5 3.2-8.5 7.1v.8h17v-.8c0-3.9-3.8-7.1-8.5-7.1Z" fill="currentColor"/>
       </svg>
-      <span>Me</span>
+      <span>我</span>
     </button>
   </nav>
 

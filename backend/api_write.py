@@ -10,6 +10,7 @@ from workers import Response
 
 import common
 import jd_ingest
+import persona
 import resume
 from persona import init_persona_from_text, read_upload, save_targets, MAX_BYTES, diagnose
 
@@ -95,8 +96,11 @@ async def resume_edits(career_id: str, request) -> Response:
     if not isinstance(ops, list) or any(not isinstance(op, dict) or op.get("op") not in VALID_OPS or not op.get("path") for op in ops):
         raise Bad("ops 只能是 set/add/remove/move 且必须带 path")
     try:
-        await resume.apply_edits(career_id, ops, body.get("reason") or "手动编辑")
-        doc = resume.document(career_id)
+        if career_id == persona.MASTER_ID:
+            doc = await persona.apply_master_edits(ops, body.get("reason") or "手动编辑")
+        else:
+            await resume.apply_edits(career_id, ops, body.get("reason") or "手动编辑")
+            doc = resume.document(career_id)
     except FileNotFoundError as e:
         return Response.json({"detail": str(e)}, status=404)
     except (ValueError, KeyError, TypeError, AttributeError) as e:

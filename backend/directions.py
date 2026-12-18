@@ -30,8 +30,8 @@ def name_for(career_id: str, targets: list[str]) -> str:
 
 def _rows(direction: str) -> list[dict]:
     """该方向在共享池里的岗位卡片。池需已灌进 store（chat 请求已在入口预载）。"""
-    return [jobs._market_card(r) for r in jobs._market_rows()
-            if r.get("primary_direction") == direction][:_MAX_JOBS]
+    return [jobs._market_card(r) for r in jobs.market_rows()
+            if jobs.direction_hit(r.get("primary_direction"), [direction])][:_MAX_JOBS]
 
 
 async def capabilities(direction: str) -> tuple[list[dict], str]:

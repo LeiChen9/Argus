@@ -19,6 +19,8 @@ import careers_build
 import common
 import jobs
 import json
+import market_refresh
+import persona
 import time
 from datetime import date
 from urllib.parse import parse_qs, urlparse
@@ -86,8 +88,17 @@ RESUME_PREFIX = "resumes/"
 NO_STORE_PATHS = frozenset({
     "/api/chat/sessions", "/api/chat/delete",
     "/api/chat/history", "/api/chat/messages", "/api/chat/undo",
-    "/api/careers/status", "/api/careers/generate",
+    "/api/careers/status", "/api/careers/generate", "/api/jobs/refresh",
 })
+
+JOBS_CHUNK_SIZE = 200
+JOBS_TARGET_MAX_FETCHES = 16
+JOBS_STALE_SECONDS = 180
+JOBS_LIVENESS_CHECKS = 6
+
+
+def _jobs_prefix(run_id: str) -> str:
+    return f"_shared/market_refresh_work/{run_id}"
 
 
 def _ms(t0: float) -> float:
@@ -157,6 +168,27 @@ async def _load_market(env) -> None:
     obj = await env.DATA.get(jobs.MARKET_KEY)
     if obj is not None:
         utils.put_store(jobs.MARKET_KEY, await obj.text())
+
+
+async def _demand_personas(env) -> list[dict]:
+    """全用户 persona 的求职意向，供共享池按需求格采样。"""
+    listed = await env.DATA.list(to_js({"prefix": "users/"}))
+    keys = [obj.key for obj in listed.objects if obj.key.endswith("/persona.json")]
+    if not keys:
+        return []
+    bodies = await asyncio.gather(*[env.DATA.get(k) for k in keys])
+    out = []
+    for body in bodies:
+        if body is None:
+            continue
+        try:
+            data = json.loads(await body.text())
+        except Exception:
+            continue
+        if isinstance(data, dict):
+            out.append({"target": data.get("target") or [],
+                        "target_base": data.get("target_base") or ""})
+    return out
 
 
 class Default(WorkerEntrypoint):
@@ -239,8 +271,17 @@ class Default(WorkerEntrypoint):
             if path == "/api/jobs":
                 await self._refresh_market()
                 return _no_store(api_read.jobs_list())
+            if path == "/api/jobs/refresh":
+                if request.method == "GET":
+                    return _no_store(Response.json(await self._read_refresh() or {"status": "idle"}))
+                if request.method != "POST":
+                    return _no_store(Response.json({"detail": "只收 POST"}, status=405))
+                await self._refresh()
+                return _no_store(Response.json(await self._start_jobs_refresh()))
             if path == "/api/applications":
                 return _no_store(api_read.applications_list())
+            if path.startswith("/api/applications/"):
+                return _no_store(api_read.application_get(path[len("/api/applications/"):]))
             if path == "/api/careers/generate":
                 if request.method != "POST":
                     return _no_store(Response.json({"detail": "只收 POST"}, status=405))
@@ -364,6 +405,409 @@ class Default(WorkerEntrypoint):
         key = f"users/{user or utils.current_user()}/careers_status.json"
         await self.env.DATA.put(key, json.dumps(data, ensure_ascii=False) + "\n")
 
+    async def _read_refresh(self, user: str = "") -> dict:
+        user = user or utils.current_user()
+        obj = await self.env.DATA.get(jobs.refresh_key(user))
+        try:
+            state = json.loads(await obj.text()) if obj else {}
+        except Exception:
+            state = {}
+        return state if isinstance(state, dict) else {}
+
+    async def _write_refresh(self, state: dict, user: str = "") -> None:
+        user = user or utils.current_user()
+        await self.env.DATA.put(jobs.refresh_key(user),
+                               json.dumps(state, ensure_ascii=False))
+
+    async def _read_pool(self) -> list[dict]:
+        obj = await self.env.DATA.get(jobs.MARKET_KEY)
+        return jobs.loads_market(await obj.text() if obj else "")
+
+    async def _write_pool(self, rows: list[dict]) -> None:
+        await self.env.DATA.put(jobs.MARKET_KEY, jobs.dumps_market(rows))
+
+    async def _start_jobs_refresh(self) -> dict:
+        user = utils.current_user()
+        await self._refresh_market()
+        data = persona.get_persona()
+        targets = data.get("target") or []
+        base = (data.get("target_base") or "").strip()
+        now = time.time()
+        if not targets or not base:
+            return {"status": "error", "accepted": False, "phase": "还没有求职方向",
+                    "detail": "先选一个方向和城市，再更新岗位。"}
+        signature = jobs.demand_signature(targets, base)
+        state = await self._read_refresh(user)
+        gaps = jobs.coverage_gaps(jobs.market_rows(), targets, base,
+                                  list(market_refresh.DIRECTIONS))
+        if not gaps:
+            state = {**state, "status": "done", "phase": "已用共享岗位池更新",
+                     "progress": 100, "at": now, "updated_at": now,
+                     "run_id": f"reuse-{int(now * 1000)}", "signature": signature,
+                     "targets": targets, "base": base, "gaps": [], "reused": True,
+                     "detail": "当前方向和城市在共享池里已有足够的新鲜岗位"}
+            await self._write_refresh(state, user)
+            return {**state, "accepted": True}
+
+        active = state.get("status") in ("queued", "running")
+        if active and now - float(state.get("updated_at") or 0) < JOBS_STALE_SECONDS:
+            if state.get("signature") == signature:
+                return {**state, "accepted": True, "joined": True}
+            return {**state, "accepted": False,
+                    "detail": "已有一次更新正在进行，完成后可再试"}
+
+        if state.get("last_signature") == signature:
+            wait = max(0, int(float(state.get("last_crawl_at") or 0)
+                              + jobs.REFRESH_COOLDOWN - now))
+            if wait:
+                return {**state, "accepted": False, "retry_after": wait}
+
+        run_id = str(int(now * 1000))
+        state = {
+            **state, "status": "queued", "phase": "已收到更新请求，等待后台开始",
+            "progress": 5, "at": now, "started_at": 0, "updated_at": now,
+            "run_id": run_id, "signature": signature, "targets": targets,
+            "base": base, "gaps": gaps, "reused": False,
+            "last_signature": signature, "last_crawl_at": now,
+        }
+        await self._write_refresh(state, user)
+        try:
+            await self.env.JOBS_QUEUE.send(to_js({
+                "kind": "jobs_collect", "run_id": run_id, "user": user}))
+        except Exception as e:
+            state = {**state, "status": "error", "phase": "更新请求入队失败",
+                     "progress": 0, "at": 0, "updated_at": time.time(),
+                     "last_crawl_at": 0, "detail": str(e)[:300]}
+            await self._write_refresh(state, user)
+            return {**state, "accepted": False}
+        return {**state, "accepted": True}
+
+    async def _jobs_progress(self, state: dict, phase: str, pct: int,
+                             detail: str = "", user: str = "", **fields) -> dict:
+        out = {**state, **fields, "status": "running", "phase": phase,
+               "progress": pct, "updated_at": time.time(), "detail": detail}
+        await self._write_refresh(out, user)
+        return out
+
+    async def _jobs_fail(self, run_id: str, started: float, exc: Exception,
+                         user: str = "") -> None:
+        cur = await self._read_refresh(user)
+        if cur.get("run_id") != run_id:
+            return
+        await self._write_refresh({
+            "status": "error", "phase": "更新失败", "progress": 0,
+            "at": 0, "started_at": started, "updated_at": time.time(),
+            "detail": str(exc)[:500], "run_id": run_id,
+            "signature": cur.get("signature", ""), "targets": cur.get("targets") or [],
+            "base": cur.get("base", ""), "last_signature": cur.get("last_signature", ""),
+            "last_crawl_at": 0,
+        }, user)
+
+    async def _run_jobs_collect(self, body: dict) -> None:
+        run_id = str(body.get("run_id") or "")
+        user = str(body.get("user") or "")
+        state = await self._read_refresh(user)
+        if not run_id or state.get("run_id") != run_id or state.get("status") == "done":
+            return
+        started = time.time()
+        state = {**state, "started_at": started}
+        try:
+            rows = await self._read_pool()
+            targets = state.get("targets") or []
+            base = state.get("base") or ""
+            gaps = jobs.coverage_gaps(rows, targets, base, list(market_refresh.DIRECTIONS))
+            if not gaps:
+                done = time.time()
+                await self._write_refresh({
+                    **state, "status": "done", "phase": "已用共享岗位池更新",
+                    "progress": 100, "at": done, "updated_at": done,
+                    "gaps": [], "reused": True,
+                    "detail": "当前方向和城市在共享池里已有足够的新鲜岗位",
+                }, user)
+                return
+
+            async def progress(phase: str, pct: int, detail: str = "") -> None:
+                nonlocal state
+                state = await self._jobs_progress(state, phase, pct, detail, user=user)
+
+            market_refresh.reset_fetch_count()
+            extra = await market_refresh.collect_demand(
+                gaps, progress, max_fetches=JOBS_TARGET_MAX_FETCHES)
+            if not extra:
+                done = time.time()
+                await self._write_refresh({
+                    **state, "status": "done", "phase": "更新完成（供给不足）",
+                    "progress": 100, "at": done, "updated_at": done,
+                    "detail": f"{len(gaps)} 个需求格定向补采后仍不足，先展示现有岗位",
+                    "gaps": gaps,
+                }, user)
+                return
+            prefix = _jobs_prefix(run_id)
+            await self.env.DATA.put(prefix + "/raw.json", json.dumps({
+                "rows": extra,
+                "source_stats": {"demand": {"count": len(extra)}},
+                "targets": targets, "base": base,
+                "signature": state.get("signature") or "",
+            }, ensure_ascii=False))
+            await self.env.JOBS_QUEUE.send(to_js({
+                "kind": "jobs_prepare", "run_id": run_id, "user": user}))
+        except Exception as e:
+            await self._jobs_fail(run_id, started, e, user)
+
+    async def _run_jobs_refresh(self, body: dict) -> None:
+        run_id = str(body.get("run_id") or "")
+        user = str(body.get("user") or jobs.SHARED_USER)
+        state = await self._read_refresh(user)
+        if not run_id or state.get("run_id") != run_id or state.get("status") == "done":
+            return
+        started = time.time()
+        state = {**state, "started_at": started}
+        last_write = [0.0]
+
+        async def progress(phase: str, pct: int, detail: str = "") -> None:
+            now = time.time()
+            if now - last_write[0] < 12 and pct < 50:
+                return
+            last_write[0] = now
+            await self._write_refresh({**state, "status": "running", "phase": phase,
+                                       "progress": pct, "updated_at": now,
+                                       "detail": detail}, user)
+
+        try:
+            await progress("正在采集岗位…", 10)
+            rows, source_stats = await market_refresh.collect_all(progress)
+            if not rows:
+                raise RuntimeError("没有采集到岗位；检查上游接口是否可达")
+            await progress("正在保存采集结果…", 50, f"共 {len(rows)} 条")
+            prefix = _jobs_prefix(run_id)
+            await self.env.DATA.put(prefix + "/raw.json", json.dumps(
+                {"rows": rows, "source_stats": source_stats,
+                 "targets": [], "base": ""}, ensure_ascii=False))
+            await self.env.JOBS_QUEUE.send(to_js({
+                "kind": "jobs_prepare", "run_id": run_id, "user": user}))
+        except Exception as e:
+            await self._jobs_fail(run_id, started, e, user)
+
+    async def _run_jobs_prepare(self, body: dict) -> None:
+        run_id = str(body.get("run_id") or "")
+        user = str(body.get("user") or "")
+        state = await self._read_refresh(user)
+        if not run_id or state.get("run_id") != run_id or state.get("status") == "done":
+            return
+        started = float(state.get("started_at") or time.time())
+        prefix = _jobs_prefix(run_id)
+        try:
+            obj = await self.env.DATA.get(prefix + "/raw.json")
+            if obj is None:
+                raise RuntimeError("采集结果已过期")
+            raw = json.loads(await obj.text())
+            rows = raw.get("rows") or []
+            source_stats = raw.get("source_stats") or {}
+            chunks = [rows[i:i + JOBS_CHUNK_SIZE] for i in range(0, len(rows), JOBS_CHUNK_SIZE)]
+            if not chunks:
+                raise RuntimeError("没有可分类的岗位")
+            for i, chunk in enumerate(chunks):
+                await self.env.DATA.put(f"{prefix}/r0_c{i}.json",
+                                        json.dumps(chunk, ensure_ascii=False))
+            await self.env.DATA.delete(prefix + "/raw.json")
+            state = {**state, "rounds": [len(chunks)], "source_stats": source_stats,
+                     "targets": raw.get("targets") or state.get("targets") or [],
+                     "base": raw.get("base") or state.get("base") or "",
+                     "signature": raw.get("signature") or state.get("signature") or ""}
+            await self._jobs_progress(
+                state, f"正在准备分类（共 {len(chunks)} 片）…", 55,
+                f"共 {len(rows)} 条", user=user)
+            await self.env.JOBS_QUEUE.send(to_js({
+                "kind": "jobs_classify", "run_id": run_id, "user": user,
+                "round": 0, "index": 0, "chunks": len(chunks)}))
+        except Exception as e:
+            await self._jobs_fail(run_id, started, e, user)
+
+    async def _run_jobs_classify(self, body: dict) -> None:
+        run_id = str(body.get("run_id") or "")
+        user = str(body.get("user") or "")
+        round_no = int(body.get("round") or 0)
+        index = int(body.get("index") or 0)
+        chunks = int(body.get("chunks") or 0)
+        state = await self._read_refresh(user)
+        if not run_id or state.get("run_id") != run_id or state.get("status") == "done":
+            return
+        started = float(state.get("started_at") or time.time())
+        prefix = _jobs_prefix(run_id)
+        raw_key = f"{prefix}/r{round_no}_c{index}.json"
+        try:
+            obj = await self.env.DATA.get(raw_key)
+            if obj is None:
+                raise RuntimeError("分类分片已过期")
+            classified = market_refresh.classify_all(json.loads(await obj.text()))
+            await self.env.DATA.put(f"{prefix}/r{round_no}_c{index}_classified.json",
+                                    json.dumps(classified, ensure_ascii=False))
+            await self.env.DATA.delete(raw_key)
+            pct = 60 + int(25 * (index + 1) / max(1, chunks))
+            await self._jobs_progress(state, "正在按方向分类…", pct,
+                                      f"{index + 1}/{chunks}", user=user)
+            if index + 1 < chunks:
+                await self.env.JOBS_QUEUE.send(to_js({
+                    "kind": "jobs_classify", "run_id": run_id, "user": user,
+                    "round": round_no, "index": index + 1, "chunks": chunks}))
+            else:
+                await self.env.JOBS_QUEUE.send(to_js({
+                    "kind": "jobs_assemble", "run_id": run_id, "user": user,
+                    "round": round_no}))
+        except Exception as e:
+            await self._jobs_fail(run_id, started, e, user)
+
+    async def _check_liveness(self, rows: list[dict], targets, base: str) -> None:
+        market_refresh.reset_fetch_count()
+        for row in jobs.liveness_candidates(rows, targets, base, JOBS_LIVENESS_CHECKS):
+            key = jobs.row_key(row)
+            try:
+                await market_refresh.fetch(row["url"])
+                jobs.mark_liveness(rows, key, False)
+            except Exception as exc:
+                text = str(exc)
+                if "HTTP 404" in text or "HTTP 410" in text:
+                    jobs.mark_liveness(rows, key, True)
+
+    async def _run_jobs_assemble(self, body: dict) -> None:
+        run_id = str(body.get("run_id") or "")
+        user = str(body.get("user") or "")
+        round_no = int(body.get("round") or 0)
+        state = await self._read_refresh(user)
+        if not run_id or state.get("run_id") != run_id or state.get("status") == "done":
+            return
+        started = float(state.get("started_at") or time.time())
+        prefix = _jobs_prefix(run_id)
+        try:
+            rounds = state.get("rounds") or []
+            keys = []
+            for r_idx, count in enumerate(rounds[:round_no + 1]):
+                keys.extend(f"{prefix}/r{r_idx}_c{i}_classified.json" for i in range(count))
+            objs = await asyncio.gather(*[self.env.DATA.get(k) for k in keys])
+            rows = []
+            for obj in objs:
+                if obj is None:
+                    raise RuntimeError("分类结果已过期")
+                rows.extend(json.loads(await obj.text()))
+
+            shared = user == jobs.SHARED_USER
+            if shared:
+                state = await self._jobs_progress(state, "正在读取全用户需求…", 86,
+                                                 user=user)
+                demand = market_refresh.demand_cells(await _demand_personas(self.env))
+                targets, base = [], ""
+            else:
+                await _load_store(self.env, user)
+                data = persona.get_persona()
+                targets = data.get("target") or []
+                base = (data.get("target_base") or "").strip()
+                demand = market_refresh.demand_cells([
+                    {"target": targets, "target_base": base}])
+                state = await self._jobs_progress(state, "正在整理岗位…", 86, user=user)
+
+            _, selected, summary = market_refresh.sample_rows(rows, demand=demand)
+            shortages = summary.get("shortages") or []
+            if shared and round_no == 0 and shortages:
+                async def demand_progress(phase: str, pct: int, detail: str = "") -> None:
+                    await self._jobs_progress(state, phase, max(88, pct), detail, user=user)
+
+                state = await self._jobs_progress(
+                    state, "正在为缺口需求格定向补采…", 88,
+                    f"缺口 {len(shortages)} 个格子", user=user)
+                market_refresh.reset_fetch_count()
+                extra = await market_refresh.collect_demand(
+                    shortages, demand_progress, max_fetches=JOBS_TARGET_MAX_FETCHES)
+                known = {jobs.row_key(r) for r in rows if jobs.row_key(r)}
+                new_rows = [r for r in extra if jobs.row_key(r) and jobs.row_key(r) not in known]
+                if new_rows:
+                    extra_chunks = [new_rows[i:i + JOBS_CHUNK_SIZE]
+                                    for i in range(0, len(new_rows), JOBS_CHUNK_SIZE)]
+                    next_round = len(rounds)
+                    for i, chunk in enumerate(extra_chunks):
+                        await self.env.DATA.put(f"{prefix}/r{next_round}_c{i}.json",
+                                                json.dumps(chunk, ensure_ascii=False))
+                    source_stats = state.get("source_stats") or {}
+                    source_stats["demand"] = {"count": len(new_rows)}
+                    state = {**state, "rounds": [*rounds, len(extra_chunks)],
+                             "source_stats": source_stats}
+                    await self._jobs_progress(
+                        state, "正在分类补采岗位…", 90, f"补采 {len(new_rows)} 条",
+                        user=user)
+                    await self.env.JOBS_QUEUE.send(to_js({
+                        "kind": "jobs_classify", "run_id": run_id, "user": user,
+                        "round": next_round, "index": 0, "chunks": len(extra_chunks)}))
+                    return
+
+            state = await self._jobs_progress(state, "正在合并共享岗位池…", 95, user=user)
+            selected_keys = {jobs.row_key(r) for r in selected if jobs.row_key(r)}
+            existing = await self._read_pool()
+            merged, merge_stats = jobs.merge_market_rows(existing, rows, selected_keys)
+            merged, prune_stats = jobs.prune_market_rows(merged)
+            await self._check_liveness(merged, targets, base)
+            await self._write_pool(merged)
+            after_gaps = (jobs.coverage_gaps(merged, targets, base, list(market_refresh.DIRECTIONS))
+                          if targets and base else shortages)
+            stats = {**summary, "sources": state.get("source_stats") or {},
+                     "merge": merge_stats, "prune": prune_stats}
+            detail = (f"补采 {stats.get('raw', 0)} 条，有效 {stats.get('filtered', 0)} 条，"
+                      f"入池候选 {stats.get('sampled', len(selected))} 个；"
+                      f"池 +{merge_stats['added']} / 更新 {merge_stats['updated']}")
+            if after_gaps:
+                detail += f"；{len(after_gaps)} 个需求格供给不足"
+            done = time.time()
+            await self._write_refresh({
+                **state, "status": "done", "phase": "更新完成", "progress": 100,
+                "at": done, "started_at": started, "updated_at": done,
+                "detail": detail, "stats": stats, "run_id": run_id,
+                "gaps": after_gaps, "reused": False,
+                "last_crawl_at": state.get("last_crawl_at") or done,
+            }, user)
+            await self.env.JOBS_QUEUE.send(to_js({
+                "kind": "jobs_cleanup", "run_id": run_id, "user": user,
+                "rounds": state.get("rounds") or []}))
+        except Exception as e:
+            await self._jobs_fail(run_id, started, e, user)
+
+    async def _run_jobs_cleanup(self, body: dict) -> None:
+        run_id = str(body.get("run_id") or "")
+        user = str(body.get("user") or "")
+        state = await self._read_refresh(user)
+        if not run_id or state.get("run_id") != run_id:
+            return
+        prefix = _jobs_prefix(run_id)
+        try:
+            rounds = body.get("rounds") or state.get("rounds") or []
+            for r_idx, count in enumerate(rounds):
+                for i in range(count):
+                    await self.env.DATA.delete(f"{prefix}/r{r_idx}_c{i}_classified.json")
+            await self.env.DATA.delete(prefix + "/raw.json")
+        except Exception:
+            pass
+
+    async def scheduled(self, controller, env, ctx) -> None:
+        """每周定时刷新共享岗位池；距上次完成不足 6 天则跳过。"""
+        user = jobs.SHARED_USER
+        state = await self._read_refresh(user)
+        now = time.time()
+        if state.get("status") in ("queued", "running") and now - float(state.get("updated_at") or 0) < JOBS_STALE_SECONDS:
+            return
+        last = float(state.get("at") or 0)
+        if state.get("status") == "done" and now - last < 6 * 86400:
+            return
+        run_id = str(int(now * 1000))
+        state = {"status": "queued", "phase": "定时更新：等待后台开始", "progress": 5,
+                 "at": now, "started_at": 0, "updated_at": now, "run_id": run_id}
+        await self._write_refresh(state, user)
+        try:
+            await self.env.JOBS_QUEUE.send(to_js({
+                "kind": "jobs", "run_id": run_id, "user": user}))
+        except Exception as e:
+            await self._write_refresh({
+                "status": "error", "phase": "定时更新入队失败", "progress": 0,
+                "at": 0, "updated_at": time.time(), "detail": str(e)[:300],
+                "run_id": run_id,
+            }, user)
+
     async def _start_generation(self) -> Response:
         """POST /api/careers/generate：任务丢进队列，立刻返回。
 
@@ -379,18 +823,33 @@ class Default(WorkerEntrypoint):
             return Response.json(status)
         now = time.time()
         await self._write_status({"status": "queued", "started_at": now, "updated_at": now})
-        await self.env.CAREER_QUEUE.send(to_js({"user": utils.current_user(), "at": now}))
+        await self.env.JOBS_QUEUE.send(to_js({"user": utils.current_user(), "at": now}))
         return Response.json({"status": "queued"})
 
     async def queue(self, batch, env, ctx) -> None:
-        """队列消费者：一个消息 = 一个用户的 Career 生成。"""
+        """队列消费者：careers 生成 / jobs 刷新。"""
         for msg in batch.messages:
             try:
                 body = msg.body.to_py() if hasattr(msg.body, "to_py") else msg.body
-                user = body.get("user") or ""
             except Exception:
-                user = ""
-            if user:
+                body = {}
+            if not isinstance(body, dict):
+                body = {}
+            kind = body.get("kind") or "careers"
+            user = body.get("user") or ""
+            if kind == "jobs":
+                await self._run_jobs_refresh(body)
+            elif kind == "jobs_collect":
+                await self._run_jobs_collect(body)
+            elif kind == "jobs_prepare":
+                await self._run_jobs_prepare(body)
+            elif kind == "jobs_classify":
+                await self._run_jobs_classify(body)
+            elif kind == "jobs_assemble":
+                await self._run_jobs_assemble(body)
+            elif kind == "jobs_cleanup":
+                await self._run_jobs_cleanup(body)
+            elif user:
                 await self._run_generation_for(user)
             try:
                 msg.ack()

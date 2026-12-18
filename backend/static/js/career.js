@@ -6,10 +6,9 @@
    状态——用户切走 / 手机挂起也不会把任务掐掉。 */
 
 import { el, fold } from "./dom.js";
-import { go } from "./nav.js";
+import { navigate } from "./nav.js";
 import { jobCards } from "./cards.js";
 import { fetchResumes, resumeLink } from "./resume.js";
-import { loadJobs } from "./jobs.js";
 import { api, errNote, readJson } from "./api.js";
 
 const list = document.getElementById("career-list");
@@ -42,7 +41,7 @@ const career = (f, resume) => {
 
 const render = (doc, resumes) => {
   const bar = el("div", "career-regen__wrap");
-  bar.append(el("p", "career-regen__note", "意向或市场变了可以重跑，会覆盖当前地图。"));
+  bar.append(el("p", "career-regen__note", "方向或岗位变了可以重新生成，会覆盖现在的地图。"));
   const btn = el("button", "career-regen", "重新生成");
   btn.type = "button";
   btn.addEventListener("click", () => startBuild());
@@ -59,27 +58,27 @@ const guide = (persona) => {
 
   if (!targets.length) {
     head.append(
-      el("h2", "jobs-guide__title", "先定个方向"),
-      el("p", "jobs-guide__sub", "Career 是从你的求职意向里长出来的。先选方向和城市，我再替你整理岗位地图。"),
+      el("h2", "jobs-guide__title", "还没有方向"),
+      el("p", "jobs-guide__sub", "选一个方向和城市，岗位就能对上号。"),
     );
     const row = el("button", "jobs-guide__row jobs-guide__row--action");
     row.type = "button";
     const body = el("div", "jobs-guide__body");
-    body.append(el("b", null, "去设置求职意向"), el("p", null, "选方向和城市，很快。"));
+    body.append(el("b", null, "选方向"), el("p", null, "选一个方向和城市。"));
     row.append(body, el("span", "jobs-guide__chev", "›"));
-    row.addEventListener("click", () => { go("jobs"); loadJobs(); });
+    row.addEventListener("click", () => navigate("jobs"));
     box.append(head, row);
     return box;
   }
 
   head.append(
-    el("h2", "jobs-guide__title", "整理你的方向地图"),
-    el("p", "jobs-guide__sub", `当前意向：${where}。我会从岗位池里归出你的 Career，并提取能力要求。`),
+    el("h2", "jobs-guide__title", "整理方向地图"),
+    el("p", "jobs-guide__sub", `当前方向：${where}。从岗位里归出方向、提取能力要求。`),
   );
   const row = el("button", "jobs-guide__row jobs-guide__row--action");
   row.type = "button";
   const body = el("div", "jobs-guide__body");
-  body.append(el("b", null, "生成 Career 地图"), el("p", null, "归类岗位 + 提取能力，大约要等 2–4 分钟。"));
+  body.append(el("b", null, "生成方向地图"), el("p", null, "归类岗位、提取能力要求，大约要等 2–4 分钟。"));
   row.append(body, el("span", "jobs-guide__chev", "›"));
   row.addEventListener("click", () => startBuild());
   box.append(head, row);
@@ -184,6 +183,6 @@ export const loadCareer = async () => {
     const persona = await api("/api/persona").then(readJson).catch(() => ({}));
     list.replaceChildren(guide(persona));
   } catch (e) {
-    list.replaceChildren(errNote(e, "取 Career"));
+    list.replaceChildren(errNote(e, "取方向"));
   }
 };

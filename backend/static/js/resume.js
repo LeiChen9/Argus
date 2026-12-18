@@ -14,8 +14,8 @@ import { api } from "./api.js";
 
 const VERDICT_CLASS = { 进面试: "is-in", 边缘: "is-edge", 不进: "is-out" };
 
-const verdictTag = (verdict) =>
-  el("i", `rcard__v ${VERDICT_CLASS[verdict] ?? ""}`, verdict || "还没筛");
+export const verdictTag = (verdict) =>
+  el("i", `rcard__v ${VERDICT_CLASS[verdict] ?? ""}`, verdict || "还没有诊断");
 
 /** 一段工作经历的只读渲染。Chat 卡片和 Resume 页的只读态共用同一份排版。 */
 export const work = (w) => {
@@ -56,7 +56,7 @@ export const resumeCard = (resume) => {
   const gaps = review.needs_mining ?? [];
   const mined = (resume.edits ?? []).filter((e) => (e.reason || "").startsWith("AI 建议")).length;
   if (mined || gaps.length) {
-    box.append(el("p", "rcard__progress", `挖掘进度：已挖 ${mined} 段 · 还缺 ${gaps.length} 处`));
+    box.append(el("p", "rcard__progress", `补充进度：已补充 ${mined} 段 · 还有 ${gaps.length} 处`));
   }
 
   (resume.work_history ?? []).forEach((w) => box.append(work(w)));
@@ -70,7 +70,7 @@ export const resumeCard = (resume) => {
   if (gaps.length) {
     const list = el("ul", "rcard__gaps");
     gaps.forEach((g) => list.append(el("li", "", [g.capability, g.ask].filter(Boolean).join(" —— "))));
-    box.append(fold(`还缺 ${gaps.length} 处，只能继续问他`, list));
+    box.append(fold(`还可以补充 ${gaps.length} 处`, list));
   }
 
   // 改过几次是有用信息：这一版是第几版、上次为什么改的。
@@ -96,7 +96,7 @@ export const resumeLink = (entry) => {
   box.append(top, verdictTag(entry.verdict));
   if (entry.one_line) box.append(el("p", "rcard__line", entry.one_line));
   if ((entry.needs_mining ?? []).length) {
-    box.append(el("p", "rcard__gapn", `还缺 ${entry.needs_mining.length} 处，去聊`));
+    box.append(el("p", "rcard__gapn", `还可以补充 ${entry.needs_mining.length} 处`));
   }
   box.addEventListener("click", () => go("chat"));
   return box;
@@ -181,7 +181,7 @@ export const suggestionCard = (items) => {
     note.textContent = "";
     const row = el("div", "suggest__done");
     row.append(el("span", null, text));
-    const go = el("button", "suggest__ghost", "去 Resume 看");
+    const go = el("button", "suggest__ghost", "去看简历");
     go.type = "button";
     go.addEventListener("click", openAt);
     row.append(go);

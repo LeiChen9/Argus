@@ -80,45 +80,82 @@ function renderLogin(message) {
     registering = !registering;
     submit.textContent = registering ? "注册并登录" : "登录";
     swap.textContent = registering ? "已有账号？登录" : "没有账号？注册";
-    note.textContent = registering ? "注册后会带你那一份职位库，简历和个人资料要自己上传" : "";
+    note.textContent = registering ? "注册后上传简历，选择方向即可开始" : "";
   });
 
   box.append(form, swap);
   user.focus();
 }
 
+const statRow = (title, sub) => {
+  const row = el("div", "me-row");
+  const text = el("span", "me-row__text");
+  text.append(el("b", null, title), el("i", null, sub));
+  row.append(text);
+  return row;
+};
+
 function renderProfile(data) {
   const box = root();
   loginMode = null;
   box.replaceChildren();
 
-  const card = el("div", "mecard");
-  card.append(el("div", "mecard__name", data.me.user));
-  card.append(el("div", "mecard__sub", "数据都存在你自己的命名空间里，别人看不到"));
-  box.append(card);
+  const name = (data.me && data.me.user) || "";
+  const profile = el("div", "me-profile");
+  const avatar = el("div", "me-avatar", (name[0] || "·").toUpperCase());
+  avatar.setAttribute("aria-hidden", "true");
+  const pid = el("span", "me-profile__id");
+  pid.append(
+    el("b", null, name),
+    el("i", null, "你的简历、方向和投过的岗位都在这里。"),
+  );
+  profile.append(avatar, pid);
+  box.append(profile);
 
+  const s = data.summary || {};
+  const targets = (s.target || []).join("、");
+  const huntGroup = el("div", "me-group");
+  huntGroup.append(
+    statRow(targets || "还没有方向", s.target_base || "去岗位页选一个方向"),
+    statRow(s.resume_latest || "还没有简历",
+      [s.resume_verdict, s.resume_updated].filter(Boolean).join(" · ") || "上传简历后自动生成"),
+    statRow(`${s.applications || 0} 份`, "投过的岗位"),
+  );
+  box.append(el("p", "me-label", "我的求职"), huntGroup);
+
+  const usageGroup = el("div", "me-group");
   const rows = Object.entries(data.usage || {}).sort((a, b) => (b[1].input + b[1].output) - (a[1].input + a[1].output));
-  const section = el("div", "meusage");
-  section.append(el("div", "meusage__title", "token 用量"));
   if (!rows.length) {
-    section.append(el("p", "meusage__empty", "还没有记账，聊一轮就有了"));
+    usageGroup.append(statRow("还没有记录", "开始对话后会显示调用用量"));
   } else {
-    for (const [model, u] of rows) {
-      const row = el("div", "meusage__row");
-      row.append(el("span", "meusage__model", model));
-      const nums = el("span", "meusage__nums");
-      nums.append(el("span", null, `输入 ${fmt(u.input)}`));
-      nums.append(el("span", null, `输出 ${fmt(u.output)}`));
-      nums.append(el("span", null, `${u.calls} 次`));
-      row.append(nums);
-      section.append(row);
+    const total = rows.reduce((t, [, u]) => ({
+      calls: t.calls + (u.calls || 0),
+      input: t.input + (u.input || 0),
+      output: t.output + (u.output || 0),
+    }), { calls: 0, input: 0, output: 0 });
+    const stat = el("div", "me-stat");
+    for (const [k, v] of [["调用", `${total.calls} 次`], ["输入", fmt(total.input)], ["输出", fmt(total.output)]]) {
+      const col = el("div", "me-stat__col");
+      col.append(el("b", "me-stat__val", v), el("span", "me-stat__key", k));
+      stat.append(col);
     }
-    section.append(el("p", "meusage__note",
-      "输入是估算值（provider 没回 usage 就按 token 数算），输出按正文字数折。够看个大概。"));
+    usageGroup.append(stat);
+    const det = el("details", "me-breakdown");
+    det.append(el("summary", "me-breakdown__sum", "按模型"));
+    for (const [model, u] of rows) {
+      det.append(statRow(model, `输入 ${fmt(u.input)} · 输出 ${fmt(u.output)} · ${u.calls} 次`));
+    }
+    usageGroup.append(det);
+    usageGroup.append(el("p", "me-note", "输入为估算，输出按字数折。够看个大概。"));
   }
-  box.append(section);
+  box.append(el("p", "me-label", "用量"), usageGroup);
 
-  const out = el("button", "meform__alt", "退出登录");
+  const acctGroup = el("div", "me-group");
+  const out = el("button", "me-row");
+  out.type = "button";
+  const text = el("span", "me-row__text");
+  text.append(el("b", null, "退出登录"), el("i", null, "结束本设备的登录状态"));
+  out.append(text);
   out.addEventListener("click", async () => {
     try {
       await api("/api/auth/logout", { method: "POST" });
@@ -127,7 +164,8 @@ function renderProfile(data) {
       location.reload();
     }
   });
-  box.append(out);
+  acctGroup.append(out);
+  box.append(el("p", "me-label", "账号"), acctGroup);
 }
 
 // 登录状态变了就通知外面（app.js 拿它守门：没登录只放行首页）。

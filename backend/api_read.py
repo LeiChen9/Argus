@@ -25,8 +25,15 @@ def jobs_list():
 
 
 def applications_list():
-    """Jobs 页「我的投递」：最近贴过的 JD 摘要（新在前），只读。"""
-    return _json(applications.recent(limit=50))
+    """Jobs 页「投过的岗位」：最近贴过的 JD 卡片（新在前），只读。"""
+    return _json(applications.cards(limit=50))
+
+
+def application_get(record_id: str):
+    res = applications.get(record_id)
+    if res.get("status") != "ok":
+        return _json({"detail": res.get("detail", "没有这条记录")}, status=404)
+    return _json(res)
 
 
 def careers_list():
@@ -39,11 +46,21 @@ def resumes_list():
 
 async def resumes_list_ensured():
     """GET /api/resumes 的实际语义：先补齐每个 Career 的底稿再列（与从前
-    FastAPI 版的 ensure_all 一致）。Worker 侧底稿也落 R2，零 LLM。"""
-    return _json({"resumes": await resume.ensure_all()})
+    FastAPI 版的 ensure_all 一致）。Worker 侧底稿也落 R2，零 LLM。
+    母版简历排在最前——它是所有定制简历的来源，也由同一套编辑工具维护。"""
+    rows = await resume.ensure_all()
+    md = persona.master_document()
+    if md:
+        rows.insert(0, {k: md.get(k, "") for k in ("career_id", "career_name", "updated_at")}
+                    | {"verdict": "", "one_line": "", "needs_mining": [],
+                       "edits_count": len(md.get("edits") or [])})
+    return _json({"resumes": rows})
 
 
 def resumes_get(career_id: str):
+    if career_id == persona.MASTER_ID:
+        doc = persona.master_document()
+        return _json(doc) if doc else _json({"detail": "还没有母版简历"}, status=404)
     try:
         doc = resume.document(career_id)
     except ValueError as e:
@@ -71,6 +88,25 @@ async def me(user: str):
         usage = json.loads(await obj.text()) if obj is not None else {}
     except Exception:
         usage = {}
+    data = persona.get_persona() or {}
+    resumes = resume.list_resumes()
+    master = persona.master_document()
+    if master:
+        resumes = [*resumes, {"career_id": master["career_id"], "career_name": master["career_name"],
+                              "updated_at": master.get("updated_at") or "",
+                              "verdict": (master.get("review") or {}).get("verdict") or ""}]
+    latest = max(resumes, key=lambda r: r.get("updated_at") or "", default={})
+    apps = applications.recent(limit=200).get("applications") or []
+    summary = {
+        "resume_count": len(resumes),
+        "resume_latest": latest.get("career_name") or "",
+        "resume_updated": latest.get("updated_at") or "",
+        "resume_verdict": latest.get("verdict") or "",
+        "target": data.get("target") or [],
+        "target_base": data.get("target_base") or "",
+        "applications": len(apps),
+    }
     return _json({"me": {"user": user},
                   "stage": stage.current(),
+                  "summary": summary,
                   "usage": {k: v for k, v in usage.items() if not k.startswith("_")}})

@@ -13,7 +13,7 @@
 
 import { el } from "./dom.js";
 import { go, back as navBack, onLeave, routeId } from "./nav.js";
-import { loadIndex, work } from "./resume.js";
+import { loadIndex, work, verdictTag } from "./resume.js";
 import { api, errNote } from "./api.js";
 
 const list = document.getElementById("resume-list");
@@ -27,8 +27,11 @@ const row = (entry) => {
     el("span", "rrow__at", entry.updated_at ?? ""),
   );
   box.append(head);
-  // 只说他自己改过几次——那是他的劳动。AI 的评语不进这页，Chat 里已经说过了。
-  if (entry.edits_count) box.append(el("p", "rrow__sub", `改过 ${entry.edits_count} 次`));
+  // 诊断结论和改动次数都标在这里——结果要能回访，不用回对话里翻。
+  const bits = [];
+  if (entry.verdict || entry.one_line) bits.push([entry.verdict, entry.one_line].filter(Boolean).join(" · "));
+  if (entry.edits_count) bits.push(`改过 ${entry.edits_count} 次`);
+  if (bits.length) box.append(el("p", "rrow__sub", bits.join(" · ")));
   box.addEventListener("click", () => {
     openResume(entry.career_id, true);
   });
@@ -39,7 +42,7 @@ const note = (node) => list.replaceChildren(typeof node === "string" ? el("p", "
 
 export const loadResume = () =>
   loadIndex().then((rows) => {
-    if (!rows) return note("还没有简历。去 Chat 里说个想投的职能，Argus 就会开始挖你的经历");
+    if (!rows) return note("还没有简历。在对话里说明想投的方向，就会开始梳理你的经历");
     list.replaceChildren(...rows.map(row));
   }).catch((e) => note(errNote(e, "取简历")));
 
@@ -429,6 +432,27 @@ const education = (list) => {
   return box;
 };
 
+const diagnosis = (review) => {
+  const r = review || {};
+  const gaps = r.needs_mining || [];
+  if (!r.verdict && !r.one_line && !gaps.length) return null;
+  const box = el("section", "redit__sect rdiag");
+  const bar = el("div", "redit__bar");
+  bar.append(el("h3", "redit__h", "诊断"));
+  if (r.at) bar.append(el("span", "rcard__at", r.at));
+  box.append(bar);
+  const v = el("div", "rcard__verdict");
+  v.append(verdictTag(r.verdict), el("p", "rcard__line", r.one_line || ""));
+  box.append(v);
+  if (gaps.length) {
+    box.append(el("p", "rcard__progress", `还可以补充 ${gaps.length} 处`));
+    const ul = el("ul", "rcard__gaps");
+    gaps.forEach((g) => ul.append(el("li", "", [g.capability, g.ask].filter(Boolean).join(" —— "))));
+    box.append(ul);
+  }
+  return box;
+};
+
 const render = (doc) => {
   currentId = doc.career_id || currentId;
   document.getElementById("resume-htitle").textContent = doc.career_name ?? "简历";
@@ -440,7 +464,8 @@ const render = (doc) => {
   }));
   kids.push(skills(doc.skills ?? []), education(doc.education ?? []), status);
   const host = document.getElementById("resume-body");
-  host.replaceChildren(copyBtn("复制全文", () => resumeText(doc)), ...kids);
+  const diag = diagnosis(doc.review);
+  host.replaceChildren(copyBtn("复制全文", () => resumeText(doc)), ...(diag ? [diag] : []), ...kids);
   // 节点 detached 时量 scrollHeight 得 0，只能插进去之后再 fit。
   for (const node of host.querySelectorAll(".redit__area")) fit(node);
   host.oninput = onInput;

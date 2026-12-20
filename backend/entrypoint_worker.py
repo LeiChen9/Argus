@@ -225,6 +225,11 @@ class Default(WorkerEntrypoint):
             if request.method != "POST":
                 return _no_store(Response.json({"detail": "只收 POST"}, status=405))
             return _no_store(await api_auth.logout(_cookie(request, api_auth.COOKIE)))
+        if path == "/api/billing/afdian":
+            key = parse_qs(urlparse(request.url).query).get("key", [""])[0]
+            if not key or key != getattr(self.env, "AFDIAN_WEBHOOK_KEY", ""):
+                return _no_store(Response.json({"detail": "forbidden"}, status=403))
+            return _no_store(await api_auth.afdian_order(((await request.json()) or {}).get("data", {}).get("order") or {}))
         user = await _resolve_user(request)
         if not user:
             return _no_store(Response.json({"detail": "没登录"}, status=401))

@@ -17,6 +17,7 @@ import mail
 USERS_KEY = "_auth/users.json"
 SESSIONS_PREFIX = "_auth/sessions/"
 CODES_PREFIX = "_auth/codes/"
+ORDERS_PREFIX = "_auth/orders/"
 COOKIE = "argus_user_v2"
 CODE_TTL_MS = 600_000
 CODE_TRIES = 5
@@ -121,7 +122,7 @@ async def register(body: dict) -> Response:
     if name in users:
         raise Bad("这个邮箱已被注册" if "@" in name else "这个用户名已被注册", status=409)
     salt = secrets.token_hex(8)
-    users[name] = {"salt": salt, "digest": _digest(salt, password)}
+    users[name] = {"salt": salt, "digest": _digest(salt, password), "member_until": 0, "credit": 0}
     await save_users(users)
     return Response.json({"ok": True, "user": name}, headers=_cookie_header(await _issue(name)))
 
@@ -179,8 +180,10 @@ async def reset(body: dict) -> Response:
     await _consume_code(name, code)
     if name not in users:
         raise Bad("验证码不对或已过期")
+    old = users.get(name) or {}
     salt = secrets.token_hex(8)
-    users[name] = {"salt": salt, "digest": _digest(salt, password)}
+    users[name] = {"salt": salt, "digest": _digest(salt, password),
+                   "member_until": old.get("member_until", 0), "credit": old.get("credit", 0)}
     await save_users(users)
     return Response.json({"ok": True})
 
@@ -206,6 +209,23 @@ async def _consume_code(name: str, code: str) -> None:
             await _env.DATA.put(key, json.dumps(rec))
         raise Bad("验证码不对")
     await _env.DATA.delete(key)
+
+
+async def afdian_order(order: dict) -> Response:
+    """爱发电订单入账：按 out_trade_no 幂等，备注填账号邮箱。"""
+    oid = str(order.get("out_trade_no") or "")
+    plans = json.loads(getattr(_env, "AFDIAN_PLANS", "") or "{}")
+    days = int((plans.get(str(order.get("plan_id") or "")) or {}).get("days") or 0)
+    if oid and days and int(order.get("status") or 0) == 2 and not await _env.DATA.get(f"{ORDERS_PREFIX}{oid}.json"):
+        users = await load_users()
+        rec = users.get(norm_id(order.get("remark") or order.get("custom_order_id") or ""))
+        if isinstance(rec, dict):
+            rec["member_until"] = max(float(rec.get("member_until") or 0), time.time()) + days * 86400
+            await save_users(users)
+            await _env.DATA.put(f"{ORDERS_PREFIX}{oid}.json", json.dumps({"days": days, "ts": time.time()}))
+        else:
+            await _env.DATA.put(f"{ORDERS_PREFIX}pending/{oid}.json", json.dumps(order))
+    return Response.json({"ec": 200, "em": ""})
 
 
 def _cookie_header(value: str) -> dict:

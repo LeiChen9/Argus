@@ -28,6 +28,7 @@ const SLIDES = [
     text: "在「岗位」和「对话」里看岗位、理能力；面试怎么讲，可以提前练一遍。",
     note: "有简历就传 PDF / md / txt；顶部头像随时回首页。",
     start: true,
+    legal: "支持与订阅服务由爱发电提供（https://afdian.com）",
   },
 ];
 
@@ -71,6 +72,7 @@ export function maybeShowIntro(onStart) {
             <p class="intro__text">${s.text}</p>
             ${s.note ? `<p class="intro__note">${s.note}</p>` : ""}
             ${s.start ? `<button class="intro__start" type="button">去聊聊我的经历</button><button class="intro__later" type="button">先看看</button>` : ""}
+            ${s.legal ? `<p class="intro__note">${s.legal}</p>` : ""}
           </div>`).join("")}
       </div>
       <div class="intro__foot">
